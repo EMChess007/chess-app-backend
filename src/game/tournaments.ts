@@ -200,6 +200,24 @@ export class TournamentManager {
     return { ok: true, tournament: this.toLobbyState(tournament) };
   }
 
+  /**
+   * `rejoin_tournament` (command #68): a participant's NEW socket - an app restart / page reload that resumed a tournament game
+   * (`returnToTournamentId` in the app's rejoin record), or a dropped-and-restored connection - takes over the participant's socket, so the
+   * standings pushes (`broadcastStandings`, keyed by `participant.socketId`) and the next round's `tournament_match_ready` reach it. The app
+   * knows only the tournament id, not its join code, so this is not `join`. Only for someone ALREADY in a started tournament: it can never
+   * add a participant or enter a lobby. Answers with the caller's own standings snapshot.
+   */
+  reattach(tournamentId: unknown, socketId: string, userId: string): TournamentResult<{ standings: TournamentStandingsPayload }> {
+    const tournament = typeof tournamentId === 'string' ? this.tournaments.get(tournamentId) : undefined;
+    const participant = tournament?.participants.get(userId);
+    if (!tournament || !participant || tournament.status === 'lobby') return { ok: false, error: 'Tournament not found.' };
+    if (participant.socketId && participant.socketId !== socketId) this.socketToTournament.delete(participant.socketId);
+    participant.socketId = socketId;
+    this.socketToTournament.set(socketId, tournament.id);
+    // No match is started here (join() does not either): the resumed game is this player's active match, and startEligibleMatches runs when it ends.
+    return { ok: true, standings: this.buildStandingsPayloadFor(tournament, userId) };
+  }
+
   /** Only meaningful in the lobby phase — the creator leaving before start cancels the whole
    * thing (mirrors ChallengeManager.removeByCreator), since nobody else can ever press Start. A
    * non-creator leaving is just removed. Once active, leaving isn't modeled separately from an

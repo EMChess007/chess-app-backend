@@ -490,6 +490,62 @@ async function testImpossibleTournamentsAreRefused() {
   socket.disconnect();
 }
 
+/**
+ * Command #68 (app TODO "Rejoin ... two known limits", tournament half): an app restart in the middle of a tournament game resumes the GAME
+ * with a brand-new socket (rejoin_game), but participant tracking is keyed by socket.id - so the new socket also sends rejoin_tournament and
+ * from then on the standings pushes reach IT (without it they went to the dead socket's id). Guests, non-participants and unknown ids are refused.
+ */
+async function testResumedGameReregistersAsParticipant() {
+  console.log('\n=== Tournament: a resumed game after a restart re-registers its new socket (rejoin_tournament), standings pushes reach it ===');
+  // No new accounts: this run already registers 20, exactly the default auth limit per 15 minutes (src/lib/authRateLimit.ts; this script
+  // must not name its test override - CHECKLIST.md section 7 - and the CI server does not set one). The variant trio plays, and any earlier
+  // account (not in this tournament) is the outsider - taken from the cleanup tracker, so it is one that is deleted at the end.
+  const trio = await variantTrio();
+  const outsider = users.trackedUsers.find((u) => !trio.includes(u));
+  check(!!outsider, 'resume: an earlier tracked account is reused as the outsider (no extra registration)');
+  check(users.trackedUsers.length <= 20, `resume: the run stays within the default auth limit of 20 registrations, all tracked for cleanup (${users.trackedUsers.length})`);
+  const sockets = [await connect('R1', trio[0].token), await connect('R2', trio[1].token), await connect('R3', trio[2].token)];
+  const ready = [];
+  sockets.forEach((socket, index) => socket.on('tournament_match_ready', (payload) => ready.push({ who: index, payload })));
+  const createAck = await emitAck(sockets[0], 'create_tournament', { name: 'Resume Cup', timeControl: { initialSeconds: 300, incrementSeconds: 0 } });
+  await emitAck(sockets[1], 'join_tournament', { code: createAck.code });
+  await emitAck(sockets[2], 'join_tournament', { code: createAck.code });
+  check((await emitAck(sockets[0], 'start_tournament', { tournamentId: createAck.tournamentId })).ok === true, 'resume: the tournament starts');
+  const deadline = Date.now() + 5000;
+  while (ready.length < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+  const white = ready.find((e) => e.payload.color === 'w');
+  const black = ready.find((e) => e.payload.color === 'b');
+  check(!!white && !!black, 'resume: one pair is playing');
+  const roomId = white.payload.roomId;
+
+  // the app is killed and restarted: White's socket goes away, a new one with the same account token resumes the game
+  sockets[white.who].disconnect();
+  await new Promise((r) => setTimeout(r, 200));
+  const restarted = await connect('R-restarted', trio[white.who].token);
+  const re = await emitAck(restarted, 'rejoin_game', { roomId, playerToken: white.payload.playerToken });
+  check(re.ok === true && re.state.color === 'w', 'resume: the new socket rejoins the tournament game');
+
+  // refused cases first: a guest, an outsider, an unknown id
+  const guest = await connect('R-guest');
+  check((await emitAck(guest, 'rejoin_tournament', { tournamentId: createAck.tournamentId })).ok === false, 'resume: a guest cannot re-register');
+  const stranger = await connect('R-outsider', outsider.token);
+  check((await emitAck(stranger, 'rejoin_tournament', { tournamentId: createAck.tournamentId })).ok === false, 'resume: an account that is not a participant cannot register through rejoin_tournament');
+  check((await emitAck(restarted, 'rejoin_tournament', { tournamentId: 'no-such-tournament' })).ok === false, 'resume: an unknown tournament id is refused');
+
+  const reattach = await emitAck(restarted, 'rejoin_tournament', { tournamentId: createAck.tournamentId });
+  check(reattach.ok === true && reattach.standings?.yourNextMatch?.roomId === roomId, "resume: rejoin_tournament re-registers the new socket and answers with the caller's standings (the active match)");
+
+  const pushed = waitFor(restarted, 'tournament_standings_update');
+  const strangerHeard = [];
+  stranger.on('tournament_standings_update', (p) => strangerHeard.push(p));
+  await emitAck(sockets[black.who], 'resign', { roomId });
+  const update = await pushed;
+  const whiteRow = update.standings.find((r) => r.userId === trio[white.who].userId);
+  check(whiteRow?.points === 1 && whiteRow.played === 1, 'resume: the standings push after the game reaches the NEW socket (White won by resignation: 1 point)');
+  check(strangerHeard.length === 0, 'resume: the refused outsider hears no standings');
+  [restarted, guest, stranger, ...sockets].forEach((s) => s.disconnect());
+}
+
 async function run() {
   console.log(`Connecting to ${SERVER_URL} ...`);
   await testGuestsAreRejected();
@@ -501,6 +557,7 @@ async function run() {
   await testKnightmateFlagThreadsThrough();
   await testEveryVariantHasATournament();
   await testImpossibleTournamentsAreRefused();
+  await testResumedGameReregistersAsParticipant(); // last: it reuses the accounts registered above
 }
 
 async function main() {

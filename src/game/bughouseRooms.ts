@@ -542,7 +542,7 @@ export class BughouseRoomManager {
 
   /**
    * `bug_rejoin`: a human re-attaches with its token (a fresh socket after a drop, a second device, or a client that restarted with the stored roomId and token). A newer connection
-   * silently replaces the older one. A match that already ENDED (within the retention) answers with its result instead of "not found".
+   * replaces the older one, which hears `bug_seat_taken_over { roomId }` (command #69). A match that already ENDED (within the retention) answers with its result instead of "not found".
    */
   rejoin(socketId: string, payload: unknown): BugRejoinAck {
     const parsed = validateBugRejoin(payload);
@@ -565,7 +565,12 @@ export class BughouseRoomManager {
     this.stopSpectating(socketId);
 
     const runtime = room.seats[seat];
-    if (runtime.socketId && runtime.socketId !== socketId) this.socketToSeat.delete(runtime.socketId); // the older connection no longer owns the seat
+    if (runtime.socketId && runtime.socketId !== socketId) {
+      // The older connection no longer owns the seat (it can no longer act for it, and its later disconnect is ignored below). It is told so
+      // (command #69, the twin of seat_taken_over / four_seat_taken_over): the app leaves the game with a message and never rejoins from there.
+      this.socketToSeat.delete(runtime.socketId);
+      this.emit(runtime.socketId, 'bug_seat_taken_over', { roomId: room.id });
+    }
     runtime.socketId = socketId;
     runtime.connected = true;
     runtime.disconnectedAt = null;

@@ -13,6 +13,7 @@
  *   5. a late spectator and the active-games list (no token in it, gone after the end), a spectator can do nothing
  *   6. Bughouse next to every other 4-seat game at the same time control, all four queues at once: nothing of one protocol reaches the other, four different rooms
  *   7. a whole natural game with four clients and a spectator: byte-identical snapshots at every seq, seq +1, the conservation invariant on every snapshot, ONE game over
+ *   8. (command #69) the same seat rejoined from a SECOND live socket: the first hears bug_seat_taken_over { roomId } once, its next move is refused, its disconnect changes nothing
  *
  * Usage (the shortened fill wait and takeover grace are the 4-seat games' two existing test overrides, which Bughouse reads too; both are ignored when NODE_ENV=production):
  *   FOUR_GRACE_MS=1500 FOUR_FILL_MS=8000 npm run dev      (in one terminal, from backend/)
@@ -413,8 +414,55 @@ async function testNaturalGame() {
   disconnectAll([...room.sockets, spectator]);
 }
 
+/**
+ * 8. Command #69, the Bughouse twin of `seat_taken_over` / `four_seat_taken_over` (test-rejoin-persist.mjs sections 7 / 7b): the same seat's token rejoined from
+ * a SECOND live socket (another tab / device of the same account). The second socket owns the seat; the FIRST hears `bug_seat_taken_over { roomId }` and
+ * nothing more, its next bug_move is refused and changes nothing, and its later disconnect does not mark the seat offline.
+ */
+async function testSeatTakenOverBySecondSocket() {
+  console.log('\n=== 8. The same seat rejoined from a second live socket: the FIRST hears bug_seat_taken_over and can no longer act ===');
+  const room = await fourHumans('T');
+  const seat = 0;
+  const first = room.sockets[room.bySeat[seat]];
+  const token = room.matches[room.bySeat[seat]].playerToken;
+  const heardTakeover = new Map();
+  const listen = (socket, name) => socket.on('bug_seat_taken_over', (payload) => heardTakeover.set(name, [...(heardTakeover.get(name) ?? []), payload]));
+  room.sockets.forEach((s, i) => listen(s, `player${i}`));
+  const second = await connect('T-second');
+  listen(second, 'second');
+  const secondInbox = record(second);
+  const toldFirst = waitFor(first, 'bug_seat_taken_over');
+  const answer = await emitAck(second, 'bug_rejoin', { roomId: room.roomId, playerToken: token });
+  check(answer.ok === true && answer.state?.seat === seat, 'the second socket rejoins with the same token and is told the same seat');
+  const told = await toldFirst;
+  check(told.roomId === room.roomId && Object.keys(told).length === 1, 'the FIRST socket hears bug_seat_taken_over with the room id (and nothing else: no token)');
+  await sleep(150);
+  const others = room.sockets.map((_, i) => `player${i}`).filter((n) => n !== `player${room.bySeat[seat]}`);
+  check(others.every((n) => !heardTakeover.has(n)) && !heardTakeover.has('second') && heardTakeover.get(`player${room.bySeat[seat]}`).length === 1, 'neither the new socket nor any other seat hears it, and the first hears it ONCE');
+  const text = latestText(room.inboxes[0]);
+  const action = pickAction(text, seat);
+  assert.ok(action, 'seat 0 has a legal action at the start');
+  const seqBefore = latestSeq(room.inboxes[0]);
+  const refused = await emitAck(first, action.event, { roomId: room.roomId, ...action.payload });
+  check(refused.ok === false && refused.reason === 'noGame', 'the FIRST socket\'s next bug_move is refused (noGame): it no longer owns the seat');
+  await sleep(150);
+  check(room.inboxes.every((b) => latestSeq(b) === seqBefore), '...and changed nothing: no connection received a new snapshot');
+  const accepted = await emitAck(second, action.event, { roomId: room.roomId, ...action.payload });
+  check(accepted.ok === true, 'the same move from the second socket is accepted');
+  await until('the move reached the second socket', () => secondInbox.states.length >= 1);
+  const seatsSeen = room.inboxes[1 === room.bySeat[seat] ? 0 : 1].seatUpdates.length;
+  first.disconnect();
+  await sleep(400);
+  const watcherInbox = room.inboxes[1 === room.bySeat[seat] ? 0 : 1];
+  check(watcherInbox.seatUpdates.slice(seatsSeen).every((u) => u.seats[seat].connected === true && u.seats[seat].kind === 'human'), 'the first socket\'s disconnect afterwards does not mark the seat offline (it is the second socket\'s)');
+  const resign = await emitAck(second, 'bug_resign', { roomId: room.roomId });
+  check(resign.ok === true, 'the second socket can resign the seat\'s game');
+  disconnectAll([...room.sockets, second]);
+}
+
 async function main() {
   console.log(`Connecting to ${SERVER_URL} (move seed ${SEED}) ...`);
+  await testSeatTakenOverBySecondSocket();
   await testResignFromEachSeat();
   await testCaptureAndDrop();
   await testSpectatorAndList();

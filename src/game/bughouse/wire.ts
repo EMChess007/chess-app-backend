@@ -232,6 +232,9 @@ export interface BugServerToClientEvents {
   bug_game_over: (payload: BugGameOverPayload) => void;
   bug_chat_from: (payload: BugChatFromPayload) => void;
   bug_quick_from: (payload: BugQuickFromPayload) => void;
+  /** To the OLD socket of a seat the same account just rejoined from another tab / device (command #69; the app's `seatTakeover.ts`, the same idea as
+   * `seat_taken_over` / `four_seat_taken_over`): `{ roomId }` only. The old socket no longer owns the seat. */
+  bug_seat_taken_over: (payload: BugRoomPayload) => void;
 }
 
 /** The event names as runtime values (a typo in a literal is a compile error through the two interfaces above; these exist for code that must iterate or register every event, and
@@ -258,6 +261,7 @@ export const BUG_SERVER_EVENT_NAMES = [
   'bug_game_over',
   'bug_chat_from',
   'bug_quick_from',
+  'bug_seat_taken_over',
 ] as const satisfies readonly (keyof BugServerToClientEvents)[];
 
 // --- Validation (pure; the server enforces it on every event, the client uses it to avoid sending what would be refused) --------

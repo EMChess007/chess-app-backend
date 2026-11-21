@@ -100,7 +100,7 @@ console.log('\n=== 1. Exactly the eleven events are wired ===');
   );
   check([...s.listeners.keys()].every((k) => k === 'disconnect' || k.startsWith('bug_')), '...no event outside the bug_* namespace (the 2-player and four_* events cannot collide)');
   const names = new Set([...BUG_CLIENT_EVENT_NAMES, ...BUG_SERVER_EVENT_NAMES]);
-  check([...FOUR_CLIENT_EVENT_NAMES, ...FOUR_SERVER_EVENT_NAMES].every((n) => !names.has(n)) && BUG_SERVER_EVENT_NAMES.length === 7, 'the two protocols share no event name');
+  check([...FOUR_CLIENT_EVENT_NAMES, ...FOUR_SERVER_EVENT_NAMES].every((n) => !names.has(n)) && BUG_SERVER_EVENT_NAMES.length === 8, 'the two protocols share no event name');
 }
 
 console.log('\n=== 2. Joining the queue ===');

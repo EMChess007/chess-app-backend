@@ -497,11 +497,13 @@ async function testImpossibleTournamentsAreRefused() {
  */
 async function testResumedGameReregistersAsParticipant() {
   console.log('\n=== Tournament: a resumed game after a restart re-registers its new socket (rejoin_tournament), standings pushes reach it ===');
-  // No new accounts: this run already registers 20, exactly the auth limit (AUTH_RATE_LIMIT_DEFAULT) per 15 minutes. The variant trio plays,
-  // and any earlier account (not in this tournament) is the outsider - taken from the cleanup tracker, so it is one that is deleted at the end.
+  // No new accounts: this run already registers 20, exactly the default auth limit per 15 minutes (src/lib/authRateLimit.ts; this script
+  // must not name its test override - CHECKLIST.md section 7 - and the CI server does not set one). The variant trio plays, and any earlier
+  // account (not in this tournament) is the outsider - taken from the cleanup tracker, so it is one that is deleted at the end.
   const trio = await variantTrio();
   const outsider = users.trackedUsers.find((u) => !trio.includes(u));
   check(!!outsider, 'resume: an earlier tracked account is reused as the outsider (no extra registration)');
+  check(users.trackedUsers.length <= 20, `resume: the run stays within the default auth limit of 20 registrations, all tracked for cleanup (${users.trackedUsers.length})`);
   const sockets = [await connect('R1', trio[0].token), await connect('R2', trio[1].token), await connect('R3', trio[2].token)];
   const ready = [];
   sockets.forEach((socket, index) => socket.on('tournament_match_ready', (payload) => ready.push({ who: index, payload })));

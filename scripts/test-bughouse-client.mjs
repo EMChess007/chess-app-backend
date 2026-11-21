@@ -163,7 +163,14 @@ async function main() {
     // --- the sessions: the app's own class on the real sockets -----------------------------------------------------------------------
     players.forEach((p, i) => {
       p.match = matches[i];
-      p.session = new BughouseOnlineSession(p.socket, { match: matches[i], resume: false }, { now: () => Date.now(), moveSound: () => p.sounds++, gameEnded: () => p.ended++, log: (m) => p.lines.push(m) });
+      // Each refusal is recorded with WHEN it arrived: after this session announced the end of the match, or while its own cut-and-rejoin was in flight (see the refusal checks at the end).
+      p.refusals = [];
+      p.rejoining = false;
+      const log = (m) => {
+        p.lines.push(m);
+        if (/ refused /.test(m)) p.refusals.push({ line: m, afterEnd: p.ended > 0, duringRejoin: p.rejoining });
+      };
+      p.session = new BughouseOnlineSession(p.socket, { match: matches[i], resume: false }, { now: () => Date.now(), moveSound: () => p.sounds++, gameEnded: () => p.ended++, log });
       p.session.start();
       p.sentAtSeq = -1;
       p.actions = 0;
@@ -220,11 +227,13 @@ async function main() {
         dropped = true;
         seqAtDrop = viewOf(droppedPlayer).match.seq;
         boardKeyBefore = droppedPlayer.session.state.boardKey;
+        droppedPlayer.rejoining = true;
         droppedPlayer.socket.io.engine.close();
         await until('the cut client to notice it is offline', () => droppedPlayer.session.state.connection === 'reconnecting', 10_000);
         check(true, 'X: the session shows "reconnecting" when its connection is cut');
         await until('the cut client to be back and rejoined', () => droppedPlayer.session.state.connection === 'connected' && droppedPlayer.session.state.boardKey > boardKeyBefore, 20_000);
         rejoinChecked = true;
+        droppedPlayer.rejoining = false;
         check(viewOf(droppedPlayer).match.seq >= seqAtDrop && droppedPlayer.session.state.problem === null, 'X: it rejoined by itself (bug_rejoin with its token) and holds a room at least as new as before the cut');
         check(droppedPlayer.lines.some((l) => /own connection dropped/.test(l)) && droppedPlayer.lines.some((l) => /bug_rejoin state/.test(l)), 'X: the Diagnostic Log says the connection dropped and the rejoin succeeded (one line each)');
       }
@@ -272,10 +281,23 @@ async function main() {
     check(decided, 'the match has a decided result (no draw, not voided)');
     checkConditional(['checkmate', 'flag', 'resign'].includes(result.reason), `the game ended by ${result.reason} (board ${result.board}, team ${result.winnerTeam} wins)`);
     checkConditional(players.every((p) => p.actions > 0), `both clients played (${players.map((p) => `${p.name} ${p.actions} actions`).join(', ')})`);
-    const refused = players.flatMap((p) => p.lines.filter((l) => /refused/.test(l)));
-    checkConditional(refused.length === 0 || refused.every((l) => /notYourTurn|time|over/.test(l)), `refusals, if any, were only races with the clock or the turn (${refused.length}: ${[...new Set(refused)].join(' | ')})`);
+    // Refusals. A race with the clock or the turn says so in its reason. A race with the END of the match says noGame: the server's finish() broadcasts
+    // bug_game_over and only then unmaps the seats and deletes the room, so an action that was already on its way (sent from the last position
+    // before a bot's - or the other client's - mate, or a flag) is answered noGame, and on the same socket that answer always arrives AFTER the
+    // game over (command #68c: the CI run of PR #36 that ended by checkmate). So noGame is a race ONLY when the session had already announced
+    // the end when the refusal came in; a noGame before that (also one during the cut-and-rejoin) is a real fault and fails here.
+    const refusals = players.flatMap((p) => p.refusals);
+    const describe = (list) => list.map((r) => `${r.line}${r.afterEnd ? ' [after the end]' : ''}${r.duringRejoin ? ' [during the rejoin]' : ''}`).join(' | ');
+    const noGame = refusals.filter((r) => /: noGame$/.test(r.line));
+    const others = refusals.filter((r) => !noGame.includes(r));
+    checkConditional(others.every((r) => /notYourTurn|time|over/.test(r.line)), `refusals other than noGame, if any, were only races with the clock or the turn (${others.length}: ${describe(others)})`);
+    checkConditional(noGame.every((r) => r.afterEnd && !r.duringRejoin), `noGame refusals, if any, came only after the session announced the end of the match (late actions; ${noGame.length}: ${describe(noGame)})`);
     const parsed = deserializeMatch(lastWatched.state);
     check(parsed.ok && parsed.match.result !== null, 'the last snapshot parses and carries the result');
+    // The premise of the noGame classification above, on the real socket: an action that reaches the server after the end is answered noGame,
+    // and that answer comes after the session announced the end (finish() broadcasts bug_game_over before it removes the room).
+    const late = await ack(players[0].socket, 'bug_move', { roomId, board: players[0].match.seat < 2 ? 'A' : 'B', from: 'e2', to: 'e4' });
+    check(late.unreachable === false && late.ack.ok === false && late.ack.reason === 'noGame' && players[0].ended === 1, 'a late action after the end is answered noGame, after the session announced the end');
     console.log(`\n${passed} checks passed (${conditional} conditional, counted apart)`);
   } finally {
     for (const s of sockets) s.disconnect();

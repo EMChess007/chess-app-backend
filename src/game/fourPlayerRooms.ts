@@ -662,7 +662,11 @@ export class FourRoomManager {
     this.stopSpectating(socketId);
 
     const runtime = room.seats[seat];
-    if (runtime.socketId && runtime.socketId !== socketId) this.socketToSeat.delete(runtime.socketId); // the older connection no longer owns the seat
+    if (runtime.socketId && runtime.socketId !== socketId) {
+      // the older connection no longer owns the seat; it is told so (command #68: the app leaves the game with a message, never rejoins)
+      this.socketToSeat.delete(runtime.socketId);
+      this.emit(runtime.socketId, 'four_seat_taken_over', { roomId: room.id });
+    }
     runtime.socketId = socketId;
     runtime.connected = true;
     runtime.disconnectedAt = null;

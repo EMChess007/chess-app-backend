@@ -504,5 +504,45 @@ const bugHeardSeats = (socket) => socket.heard.filter((h) => h.event === 'bug_se
   room.sockets.forEach((s) => s.disconnect());
 }
 
+{
+  console.log('\n=== 7. Same account on two tabs / devices: the second rejoin takes the seat, the FIRST socket is told (seat_taken_over) ===');
+  const g = await startTwoPlayer('TakeOver');
+  await play(g.white, 'e2', 'e4');
+  const secondTab = await connect('TakeOverTab2'); // the same token on a second live socket: nobody disconnected
+  const toldFirst = waitFor(g.white.socket, 'seat_taken_over');
+  toldFirst.catch(() => {});
+  const re = await ack(secondTab, 'rejoin_game', { roomId: g.roomId, playerToken: g.white.match.playerToken });
+  check(re.ok === true && re.state.color === 'w', 'the second tab rejoins White with the same token');
+  const told = await toldFirst;
+  check(told.roomId === g.roomId && Object.keys(told).length === 1, 'the FIRST tab hears seat_taken_over with the room id (and nothing else: no token)');
+  check(everHeard(secondTab, 'seat_taken_over').length === 0 && everHeard(g.black.socket, 'seat_taken_over').length === 0, 'neither the new tab nor the opponent hears it');
+  const stale = await ack(g.white.socket, 'make_move', { roomId: g.roomId, from: 'g1', to: 'f3' }).catch(() => null);
+  check(!!stale && stale.ok === false, 'the old tab can no longer act for the seat (its move is refused)');
+  await play(g.black, 'e7', 'e5');
+  const fromNew = await ack(secondTab, 'make_move', { roomId: g.roomId, from: 'g1', to: 'f3' });
+  check(fromNew.ok === true, 'the new tab plays for White');
+  g.white.socket.disconnect(); // the old tab closes later: the seat must not count as disconnected
+  await sleep(300);
+  check(everHeard(g.black.socket, 'opponent_disconnected').length === 0, "the old tab's disconnect starts no abandonment countdown (Black hears no opponent_disconnected)");
+  secondTab.disconnect();
+  g.black.socket.disconnect();
+}
+
+{
+  console.log('\n=== 7b. 4 Player: the same seat rejoined from a second socket - the first hears four_seat_taken_over ===');
+  const room = await startFour('FT');
+  const seat = room.players[1];
+  const secondTab = await connect('FTtab2');
+  const toldFirst = waitFor(seat.socket, 'four_seat_taken_over');
+  toldFirst.catch(() => {});
+  const re = await ack(secondTab, 'four_rejoin', { roomId: room.roomId, playerToken: seat.match.playerToken });
+  check(re.ok === true && re.state.seat === 1, 'the second socket rejoins seat 1 with the same token');
+  const told = await toldFirst;
+  check(told.roomId === room.roomId && Object.keys(told).length === 1, 'the FIRST socket hears four_seat_taken_over with the room id only');
+  check(room.players.every((p, i) => i === 1 || everHeard(p.socket, 'four_seat_taken_over').length === 0) && everHeard(secondTab, 'four_seat_taken_over').length === 0, 'no other seat and not the new socket hears it');
+  secondTab.disconnect();
+  room.sockets.forEach((s) => s.disconnect());
+}
+
 console.log(`\nAll good - ${passed} checks passed.`);
 process.exit(0);

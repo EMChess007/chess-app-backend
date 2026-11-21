@@ -527,6 +527,15 @@ export function registerSocketHandlers(io: Server): void {
       }
     });
 
+    // A resumed tournament game's new socket re-registers as the participant (tournaments.reattach; command #68).
+    socket.on('rejoin_tournament', (payload: TournamentIdPayload, ack?: (res: Ack<{ standings: TournamentStandingsPayload }>) => void) => {
+      if (!userId) {
+        ack?.({ ok: false, error: 'You need to be logged in.' });
+        return;
+      }
+      ack?.(tournaments.reattach(payload?.tournamentId, socket.id, userId));
+    });
+
     socket.on('leave_tournament', (payload: TournamentIdPayload, ack?: (res: Ack) => void) => {
       tournaments.leaveLobby(payload?.tournamentId, socket.id);
       ack?.({ ok: true });

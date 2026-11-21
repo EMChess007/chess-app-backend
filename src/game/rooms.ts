@@ -37,6 +37,7 @@ import type {
   OpponentMovePayload,
   RejoinAck,
   RejoinGamePayload,
+  SeatTakenOverPayload,
   RejoinStatePayload,
   SpectateStatePayload,
   SpectatorMovePayload,
@@ -721,6 +722,14 @@ export class RoomManager {
     if (slot.abandonTimer) {
       clearTimeout(slot.abandonTimer);
       slot.abandonTimer = null;
+    }
+    // The same account rejoined from another tab / device (command #68): the OLD socket loses the seat. It is told so (the app leaves the game
+    // with a message instead of showing a game it no longer owns) and unmapped, so it can neither act for the seat nor, by disconnecting
+    // later, start the abandonment countdown on the new connection's seat.
+    const previousSocketId = slot.socketId;
+    if (previousSocketId && previousSocketId !== socketId) {
+      this.socketToRoom.delete(previousSocketId);
+      this.io.to(previousSocketId).emit('seat_taken_over', { roomId: room.id } satisfies SeatTakenOverPayload);
     }
     slot.socketId = socketId;
     slot.disconnectedAt = null;

@@ -96,6 +96,12 @@ export interface RejoinGamePayload {
   playerToken: string;
 }
 
+/** `seat_taken_over`, sent to the OLD socket of a seat the same account just rejoined from another tab / device (command #68; the app's
+ * `src/logic/seatTakeover.ts` holds the same shape). */
+export interface SeatTakenOverPayload {
+  roomId: string;
+}
+
 export interface ResignPayload {
   roomId: string;
 }

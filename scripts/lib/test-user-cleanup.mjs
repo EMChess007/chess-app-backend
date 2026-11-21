@@ -53,14 +53,23 @@ export function resolveDatabaseUrl(env = process.env, envFile = defaultEnvFile) 
 export function createUserTracker({ databaseUrl, getPrisma, log = console.log }) {
   /** @type {string[]} */
   const ids = [];
+  /** The tracked accounts themselves (same objects), so a test can REUSE an account it registered instead of registering more (auth rate limit). */
+  const accounts = [];
   return {
     /** Records an account the test just registered; returns it unchanged so `const u = tracker.track(await registerUser(...))` reads naturally. */
     track(user) {
-      if (user?.userId) ids.push(user.userId);
+      if (user?.userId) {
+        ids.push(user.userId);
+        accounts.push(user);
+      }
       return user;
     },
     get trackedIds() {
       return [...ids];
+    },
+    /** Every tracked account, in registration order (a copy of the list; the entries are the objects `track` returned). */
+    get trackedUsers() {
+      return [...accounts];
     },
     /** @returns {Promise<{ skipped?: string, deleted: number, remaining: number }>} never throws. */
     async cleanup() {

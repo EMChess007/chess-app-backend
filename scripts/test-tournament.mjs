@@ -40,12 +40,8 @@ async function registerUser(username) {
   });
   if (!res.ok) throw new Error(`register ${username} failed: ${res.status} ${await res.text()}`);
   const data = await res.json();
-  const account = users.track({ userId: data.user.id, username: data.user.username, token: data.token });
-  registeredAccounts.push(account);
-  return account;
+  return users.track({ userId: data.user.id, username: data.user.username, token: data.token });
 }
-/** Every account this run registered (the resume test reuses them instead of registering more). */
-const registeredAccounts = [];
 
 function connect(name, token) {
   return new Promise((resolve, reject) => {
@@ -502,9 +498,10 @@ async function testImpossibleTournamentsAreRefused() {
 async function testResumedGameReregistersAsParticipant() {
   console.log('\n=== Tournament: a resumed game after a restart re-registers its new socket (rejoin_tournament), standings pushes reach it ===');
   // No new accounts: this run already registers 20, exactly the auth limit (AUTH_RATE_LIMIT_DEFAULT) per 15 minutes. The variant trio plays,
-  // and any earlier account (not in this tournament) is the outsider.
+  // and any earlier account (not in this tournament) is the outsider - taken from the cleanup tracker, so it is one that is deleted at the end.
   const trio = await variantTrio();
-  const outsider = registeredAccounts.find((u) => !trio.includes(u));
+  const outsider = users.trackedUsers.find((u) => !trio.includes(u));
+  check(!!outsider, 'resume: an earlier tracked account is reused as the outsider (no extra registration)');
   const sockets = [await connect('R1', trio[0].token), await connect('R2', trio[1].token), await connect('R3', trio[2].token)];
   const ready = [];
   sockets.forEach((socket, index) => socket.on('tournament_match_ready', (payload) => ready.push({ who: index, payload })));

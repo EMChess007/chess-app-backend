@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, get as httpGet } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -116,6 +116,46 @@ ok(limiterKeyOf('2001:db8:aaaa:bb00::1') !== limiterKeyOf('2001:db8:aaaa:bc00::1
 const databaseUrl = resolveDatabaseUrl();
 if (!isLocalDatabaseUrl(databaseUrl ?? '')) throw new Error('DATABASE_URL is not a local database: this test only runs against this machine');
 
+/**
+ * The wait for a started server ends on REAL conditions, each bounded (command #70b): CI once failed "the server did not come up (fetch failed)" for 60 s although the
+ * server had printed "listening on http://0.0.0.0:3659" (cause UNPROVEN: the old wait was a fixed 240 x 250 ms fetch loop through fetch's shared keep-alive pool, and
+ * kept only the LAST error, without its cause). Now:
+ * 1. the child's own "listening on http://0.0.0.0:<port>" line for THIS port, or its exit (an early exit fails at once with its code and last lines) - 60 s bound;
+ * 2. then `/health` over a FRESH connection each try (node:http, no agent: no pooled socket of an earlier server can answer for this one), each try with its own
+ *    2 s timeout - 30 s bound. A failure names every distinct problem seen (code AND message of the cause), the port and the child's state.
+ */
+function healthOnce(port) {
+  return new Promise((resolve) => {
+    const req = httpGet({ host: '127.0.0.1', port, path: '/health', agent: false, timeout: 2000 }, (res) => {
+      res.resume();
+      resolve(res.statusCode === 200 ? null : `HTTP ${res.statusCode}`);
+    });
+    req.on('timeout', () => req.destroy(new Error('no answer within 2 s')));
+    req.on('error', (err) => resolve(`${err.code ?? 'no code'}: ${err.message}`));
+  });
+}
+
+async function waitForServer(child, port, lines) {
+  const state = () => `port ${port}, child ${child.exitCode === null && child.signalCode === null ? `running (pid ${child.pid})` : `exited (${child.exitCode ?? child.signalCode})`}; last lines: ${lines.slice(-4).join(' | ')}`;
+  const listening = new RegExp(`listening on http://[^:]+:${port}\\b`);
+  const t0 = Date.now();
+  while (!lines.some((l) => listening.test(l))) {
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`the server exited before it listened: ${state()}`);
+    if (Date.now() - t0 > 60_000) throw new Error(`the server never printed "listening on" for its port within 60 s: ${state()}`);
+    await sleep(100);
+  }
+  const problems = new Set();
+  const t1 = Date.now();
+  for (;;) {
+    const problem = await healthOnce(port);
+    if (problem === null) return;
+    problems.add(problem);
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`the server exited after it listened (${[...problems].join('; ')}): ${state()}`);
+    if (Date.now() - t1 > 30_000) throw new Error(`the server listened but /health never answered 200 within 30 s (${[...problems].join('; ')}): ${state()}`);
+    await sleep(200);
+  }
+}
+
 async function withServer(hops, fn) {
   let port = 3600 + Math.floor(Math.random() * 300);
   while (!(await portIsFree(port))) port++;
@@ -126,18 +166,7 @@ async function withServer(hops, fn) {
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (d) => lines.push(...String(d).split('\n').filter(Boolean)));
   const url = `http://127.0.0.1:${port}`;
   try {
-    let lastProblem = 'no answer';
-    for (let i = 0; i < 240; i++) {
-      try {
-        const res = await fetch(`${url}/health`);
-        if (res.ok) break;
-        lastProblem = `HTTP ${res.status}`;
-      } catch (err) {
-        lastProblem = String(err?.cause?.code ?? err?.message ?? err);
-      }
-      await sleep(250);
-      if (i === 239) throw new Error(`the server did not come up (${lastProblem}): ${lines.slice(-4).join(' | ')}`);
-    }
+    await waitForServer(child, port, lines);
     await fn({ url, lines });
   } finally {
     killTree(child);

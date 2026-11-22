@@ -223,6 +223,122 @@ console.log('\n=== 7. The 2-player Matchmaker never pairs one account with itsel
   check(mm.join({ ...base, socketId: 's3', userId: null })?.socketId === 's1', 'a guest is paired with the first waiting entry');
 }
 
+// (command #70b) The app gives a seat up on a DECISION with each family's resign (app src/logic/leaveSeat.ts): the 2-player "‹ Menu" out of a live game emits `resign`
+// and disconnects once the server ANSWERED (bounded, LEAVE_RESIGN_WAIT_MS 3000), so this section does exactly that. (The first version emitted and disconnected at
+// once: this section found the game never ended - the socket.io server dispatches an event on the next tick and drops it once the socket's disconnect is read.)
+// 4-seat and Bughouse give a seat up with their Resign. A disconnect alone is NOT a decision: the seat is kept (the same account is still refused elsewhere) and the
+// rejoin with its token still works.
+const leaveThenDisconnect = (socket, event, roomId) =>
+  new Promise((resolve) => {
+    const done = () => {
+      socket.disconnect();
+      resolve();
+    };
+    const timer = setTimeout(done, 3000);
+    socket.emit(event, { roomId }, () => {
+      clearTimeout(timer);
+      done();
+    });
+  });
+const settle = async (test) => {
+  for (let i = 0; i < 100 && !test(); i++) await new Promise((r) => setTimeout(r, 20));
+};
+const startFour = async (account) => {
+  const guests = await Promise.all([0, 1, 2].map((i) => connect(`lg${i}`)));
+  const found = [account, ...guests].map((p) => waitFor(p, 'four_match_found'));
+  assert.ok((await ask(account, 'four_join_queue', { timeControl: TC4, variant: 'ffa' })).ok);
+  for (const p of guests) assert.ok((await ask(p, 'four_join_queue', { timeControl: TC4, variant: 'ffa' })).ok);
+  return { match: (await Promise.all(found))[0], guests };
+};
+const startBug = async (account) => {
+  const guests = await Promise.all([0, 1, 2].map((i) => connect(`lb${i}`)));
+  const found = [account, ...guests].map((p) => waitFor(p, 'bug_match_found'));
+  assert.ok((await ask(account, 'bug_join_queue', { timeControl: TCB })).ok);
+  for (const p of guests) assert.ok((await ask(p, 'bug_join_queue', { timeControl: TCB })).ok);
+  return { match: (await Promise.all(found))[0], guests };
+};
+
+console.log('\n=== 8. Leaving as a decision frees the account at once; a disconnect keeps the seat for the rejoin (command #70b) ===');
+{
+  // 2-player, a decision: resign then disconnect at once (the app's handleExit)
+  const L = 'user-leave-two';
+  const [l1, g] = [await connect('l1', L), await connect('lg')];
+  const fl = waitFor(l1, 'match_found');
+  const fg = waitFor(g, 'match_found');
+  assert.ok((await ask(l1, 'join_queue', { timeControl: TC2 })).ok && (await ask(g, 'join_queue', { timeControl: TC2 })).ok);
+  const [ml] = await Promise.all([fl, fg]);
+  const over = waitFor(g, 'game_over');
+  await leaveThenDisconnect(l1, 'resign', ml.roomId);
+  const ended = await over;
+  check(ended && ended.reason === 'resignation', `2-player: the resign of the left game ends it (the opponent is told game_over: ${ended?.reason})`);
+  const l2 = await connect('l2', L);
+  check((await ask(l2, 'join_queue', { timeControl: TC2 })).ok === true, '2-player: leaving as a decision frees the account AT ONCE - the same account queues again');
+  check((await ask(l2, 'leave_queue', {})).ok === true, '2-player: (the new search is cancelled)');
+
+  // 2-player, a disconnect: the seat is kept, the account still refused, the rejoin works
+  const D = 'user-drop-two';
+  const [d1, h] = [await connect('d1', D), await connect('dh')];
+  const fd = waitFor(d1, 'match_found');
+  const fh = waitFor(h, 'match_found');
+  assert.ok((await ask(d1, 'join_queue', { timeControl: TC2 })).ok && (await ask(h, 'join_queue', { timeControl: TC2 })).ok);
+  const [md] = await Promise.all([fd, fh]);
+  d1.disconnect();
+  const d2 = await connect('d2', D);
+  await settle(() => true);
+  check(refusedWith(await ask(d2, 'join_queue', { timeControl: TC2 }), PLAYING), '2-player: a disconnect is NOT a decision - the account is still refused (PLAYING)');
+  const back = await ask(d2, 'rejoin_game', { roomId: md.roomId, playerToken: md.playerToken });
+  check(back && back.ok === true, `2-player: ...and the rejoin with its token still works (${back?.error ?? 'ok'})`);
+  check((await ask(d2, 'resign', { roomId: md.roomId })).ok === true && (await ask(d2, 'join_queue', { timeControl: TC2 })).ok === true, '2-player: resigning after the rejoin frees it');
+  assert.ok((await ask(d2, 'leave_queue', {})).ok);
+  for (const s of [g, l2, h, d2]) s.disconnect();
+
+  // 4-seat, a decision: four_resign (a resigned seat has nothing left to play), then disconnect
+  const F = 'user-leave-four';
+  const f1 = await connect('f1', F);
+  const { match: mf, guests: fGuests } = await startFour(f1);
+  const fr = await ask(f1, 'four_resign', { roomId: mf.roomId });
+  check(fr.ok === true, '4-seat: the account resigns its seat');
+  f1.disconnect();
+  const f2 = await connect('f2', F);
+  check((await ask(f2, 'four_join_queue', { timeControl: TC4, variant: 'ffa' })).ok === true, '4-seat: giving the seat up frees the account AT ONCE (the others play on) - it queues again');
+  assert.ok((await ask(f2, 'four_leave_queue', {})).ok);
+  check((await ask(f2, 'join_queue', { timeControl: TC2 })).ok === true, '4-seat: ...also for a 2-player game');
+  assert.ok((await ask(f2, 'leave_queue', {})).ok);
+
+  // 4-seat, a disconnect: the seat is kept, the rejoin works
+  const E = 'user-drop-four';
+  const e1 = await connect('e1', E);
+  const { match: me, guests: eGuests } = await startFour(e1);
+  e1.disconnect();
+  const e2 = await connect('e2', E);
+  check(refusedWith(await ask(e2, 'four_join_queue', { timeControl: TC4, variant: 'ffa' }), PLAYING), '4-seat: a disconnect keeps the seat - the account is still refused (PLAYING)');
+  const fourBack = await ask(e2, 'four_rejoin', { roomId: me.roomId, playerToken: me.playerToken });
+  check(fourBack && fourBack.ok === true && fourBack.state?.seat === me.seat, `4-seat: ...and four_rejoin with its token gives the seat back (${fourBack?.error ?? 'ok'})`);
+  for (const s of [f2, e2, ...fGuests, ...eGuests]) s.disconnect();
+
+  // Bughouse, a decision: bug_resign ends the match, then disconnect
+  const B = 'user-leave-bug';
+  const b1 = await connect('b1', B);
+  const { match: mb, guests: bGuests } = await startBug(b1);
+  const br = await ask(b1, 'bug_resign', { roomId: mb.roomId });
+  check(br && br.ok === true, `Bughouse: the account resigns (${br?.error ?? 'ok'})`);
+  b1.disconnect();
+  const b2 = await connect('b2', B);
+  check((await ask(b2, 'bug_join_queue', { timeControl: TCB })).ok === true, 'Bughouse: resigning frees the account AT ONCE - it queues again');
+  assert.ok((await ask(b2, 'bug_leave_queue', {})).ok);
+
+  // Bughouse, a disconnect: the seat is kept, the rejoin works
+  const C = 'user-drop-bug';
+  const c1 = await connect('c1', C);
+  const { match: mc, guests: cGuests } = await startBug(c1);
+  c1.disconnect();
+  const c2 = await connect('c2', C);
+  check(refusedWith(await ask(c2, 'bug_join_queue', { timeControl: TCB }), PLAYING), 'Bughouse: a disconnect keeps the seat - the account is still refused (PLAYING)');
+  const bugBack = await ask(c2, 'bug_rejoin', { roomId: mc.roomId, playerToken: mc.playerToken });
+  check(bugBack && bugBack.ok === true, `Bughouse: ...and bug_rejoin with its token gives the seat back (${bugBack?.error ?? 'ok'})`);
+  for (const s of [b2, c2, ...bGuests, ...cGuests]) s.disconnect();
+}
+
 for (const socket of clients) socket.disconnect();
 server.close();
 httpServer.close();

@@ -281,6 +281,10 @@ jobs:
         working-directory: chess-app/backend
         run: npm run test:timeControlsSockets
 
+      - name: Run the one-account-one-seat real-socket case (command #70; its own server: two sockets with ONE token in the 2-player, 4-seat and Bughouse queues, own challenge, own friend rooms; guests per socket)
+        working-directory: chess-app/backend
+        run: npm run test:oneSeatPerAccount
+
       - name: Run the Bughouse test-only seed switch tests (default unchanged, ignored in production - also on a real production-mode process -, honoured outside it, no secret or value logged, set nowhere in a workflow)
         working-directory: chess-app/backend
         run: npm run test:bughouseTestSwitches

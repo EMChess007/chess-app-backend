@@ -79,7 +79,8 @@ export function shuffled<T>(items: readonly T[], randomInt: (maxExclusive: numbe
   return out;
 }
 
-const humanSeat = (m: BugQueueEntry): BugSeatSetup => ({ kind: 'human', socketId: m.socketId, name: m.name });
+// (a guest's seat carries no userId at all; a signed-in one carries it for hasLiveSeatFor - one account, one seat)
+const humanSeat = (m: BugQueueEntry): BugSeatSetup => ({ kind: 'human', socketId: m.socketId, name: m.name, ...(m.userId ? { userId: m.userId } : {}) });
 const botSeat = (): BugSeatSetup => ({ kind: 'bot', socketId: null, name: BUG_BOT_NAME, elo: BUG_BOT_ELO, botReason: 'fill' });
 
 /**
@@ -195,6 +196,14 @@ export class BughouseMatchmaker {
 
   isQueued(socketId: string): boolean {
     return this.socketToKey.has(socketId);
+  }
+
+  /** Whether the account waits in some lobby (alone or in a friend pair) from a socket OTHER than `exceptSocketId` (one account, one seat: accountSeats.ts). */
+  holdsAccount(userId: string, exceptSocketId: string): boolean {
+    for (const lobby of this.lobbies.values()) {
+      if (lobby.groups.some((g) => g.members.some((m) => m.userId === userId && m.socketId !== exceptSocketId))) return true;
+    }
+    return false;
   }
 
   /** Total humans waiting, over every lobby. */

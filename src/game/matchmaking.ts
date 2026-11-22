@@ -42,6 +42,8 @@ export class Matchmaker {
     const matchIndex = this.queue.findIndex(
       (q) =>
         q.socketId !== entry.socketId &&
+        // one account, one seat (accountSeats.ts): the handler already refuses a second entry of a signed-in account, this is the last line against playing oneself
+        !(entry.userId !== null && q.userId === entry.userId) &&
         q.isChess960 === entry.isChess960 &&
         q.isKingOfTheHill === entry.isKingOfTheHill &&
         q.isThreeCheck === entry.isThreeCheck &&
@@ -75,6 +77,11 @@ export class Matchmaker {
     const before = this.queue.length;
     this.queue = this.queue.filter((q) => q.socketId !== socketId);
     return this.queue.length < before;
+  }
+
+  /** Whether the account waits in the queue from a socket OTHER than `exceptSocketId` (one account, one seat: accountSeats.ts). */
+  holdsAccount(userId: string, exceptSocketId: string): boolean {
+    return this.queue.some((q) => q.userId === userId && q.socketId !== exceptSocketId);
   }
 
   size(): number {

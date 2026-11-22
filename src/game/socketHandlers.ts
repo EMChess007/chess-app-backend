@@ -2,6 +2,7 @@ import type { Server, Socket } from 'socket.io';
 import { prisma } from '../lib/prisma.js';
 import { verifyToken } from '../lib/jwt.js';
 import { clientIpOf, resolveTrustedHops } from '../lib/clientIp.js';
+import { accountSeatsFor } from './accountSeats.js';
 import { ChallengeManager } from './challenges.js';
 import { JOIN_LIMITER_SWEEP_MS, JOIN_REFUSED_MESSAGE, createJoinChallengeLimiter } from './joinChallengeLimiter.js';
 import { Matchmaker } from './matchmaking.js';
@@ -133,6 +134,16 @@ export function registerSocketHandlers(io: Server): void {
   setInterval(() => joinLimiter.sweep(), JOIN_LIMITER_SWEEP_MS).unref();
   const tournaments = new TournamentManager(io, rooms);
   const setupChessPairings = new SetupChessPairingManager(io, rooms);
+  // One account, one seat (command #70, accountSeats.ts): the 2-player family's answer - a queue entry or a pending challenge on ANOTHER socket is a search,
+  // a running game (a tournament game included) or a Setup Chess pairing still placing armies is a seat.
+  const accountSeats = accountSeatsFor(io);
+  accountSeats.register('twoPlayer', (accountId, callerSocketId) =>
+    rooms.hasLiveSeatFor(accountId) || setupChessPairings.hasLiveSeatFor(accountId)
+      ? 'playing'
+      : matchmaker.holdsAccount(accountId, callerSocketId) || challenges.holdsAccount(accountId, callerSocketId)
+        ? 'searching'
+        : null
+  );
 
   /** Creates a room for two already-paired entries (from the anonymous queue or a challenge code
    * alike) and pushes `match_found` to both — the one piece of logic join_queue's pairing and
@@ -232,6 +243,12 @@ export function registerSocketHandlers(io: Server): void {
         return;
       }
 
+      const busy = accountSeats.refusalFor(userId, socket.id);
+      if (busy) {
+        ack?.({ ok: false, error: busy.error });
+        return;
+      }
+
       const entry = {
         socketId: socket.id,
         userId,
@@ -287,6 +304,11 @@ export function registerSocketHandlers(io: Server): void {
         ack?.({ ok: false, error: fromPosition.error });
         return;
       }
+      const busy = accountSeats.refusalFor(userId, socket.id);
+      if (busy) {
+        ack?.({ ok: false, error: busy.error });
+        return;
+      }
       const challenge = challenges.create({
         initialFen: fromPosition.fen,
         creatorSocketId: socket.id,
@@ -339,8 +361,14 @@ export function registerSocketHandlers(io: Server): void {
         ack?.({ ok: false, error: JOIN_REFUSED_MESSAGE });
         return;
       }
-      if (challenge.creatorSocketId === socket.id) {
+      // Own challenge = the same socket OR the same account from another device (command #70: one account, one seat).
+      if (challenge.creatorSocketId === socket.id || (userId !== null && challenge.creatorUserId === userId)) {
         ack?.({ ok: false, error: "You can't join your own challenge." });
+        return;
+      }
+      const busy = accountSeats.refusalFor(userId, socket.id);
+      if (busy) {
+        ack?.({ ok: false, error: busy.error });
         return;
       }
       challenges.remove(code);

@@ -125,6 +125,8 @@ export interface BugSeatSetup {
   socketId: string | null;
   /** Shown to everyone: a username, "Guest" or a bot's name. Never a userId. */
   name: string;
+  /** Humans only: the signed-in account (null / omitted for a guest). Used only by `hasLiveSeatFor` (one account, one seat); never sent. */
+  userId?: string | null;
   elo?: number;
   botReason?: 'fill' | 'takeover';
 }
@@ -148,6 +150,8 @@ interface BugSeatRuntime {
   elo?: number;
   /** True for a seat that started as a human - a takeover turns `controller` into 'bot' but the seat keeps this. */
   originalHuman: boolean;
+  /** The account of the human who was seated here (null for a guest or a bot): one account, one seat (accountSeats.ts). Never sent to anyone. */
+  userId: string | null;
   socketId: string | null;
   name: string;
   playerToken: string | null;
@@ -262,6 +266,7 @@ export class BughouseRoomManager {
         botReason: human ? undefined : (setup.botReason ?? 'fill'),
         elo: human ? undefined : setup.elo,
         originalHuman: human,
+        userId: human ? (setup.userId ?? null) : null,
         socketId: human ? setup.socketId : null,
         name: String(setup.name).slice(0, BUG_NAME_MAX_LENGTH),
         playerToken: human ? randomUUID() : null,
@@ -618,6 +623,14 @@ export class BughouseRoomManager {
   /** Whether the socket is SEATED in a game (a player, not a spectator): such a socket cannot queue for another game. */
   isSeated(socketId: string): boolean {
     return this.socketToSeat.has(socketId);
+  }
+
+  /** Whether the account was seated in a match that is still being played (connected, away within its grace, or taken over by a bot it may retake). */
+  hasLiveSeatFor(userId: string): boolean {
+    for (const room of this.rooms.values()) {
+      if (room.status === 'active' && room.seats.some((s) => s.originalHuman && s.userId === userId)) return true;
+    }
+    return false;
   }
 
   /** Games in progress, NEWEST first and at most BUG_ACTIVE_GAMES_LIST_MAX - names and kinds only, never a token or a socket id. */

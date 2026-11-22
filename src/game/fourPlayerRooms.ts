@@ -132,6 +132,8 @@ export interface FourSeatSetup {
   socketId: string | null;
   /** Shown to everyone: a username, "Guest" or a bot's name. Never a userId. */
   name: string;
+  /** Humans only: the signed-in account (null / omitted for a guest). Used only by `hasLiveSeatFor` (one account, one seat); never sent. */
+  userId?: string | null;
   /** Bots only. */
   elo?: number;
   /** Bots only: why this seat is a bot. */
@@ -161,6 +163,8 @@ interface FourSeatRuntime {
   elo?: number;
   /** True for a seat that started as a human - W3's takeover turns `controller` into 'bot' but the seat keeps this. */
   originalHuman: boolean;
+  /** The account of the human who was seated here (null for a guest or a bot): one account, one seat (accountSeats.ts). Never sent to anyone. */
+  userId: string | null;
   socketId: string | null;
   name: string;
   playerToken: string | null;
@@ -275,6 +279,7 @@ export class FourRoomManager {
         botReason: human ? undefined : (setup.botReason ?? 'fill'),
         elo: human ? undefined : setup.elo,
         originalHuman: human,
+        userId: human ? (setup.userId ?? null) : null,
         socketId: human ? setup.socketId : null,
         name: String(setup.name).slice(0, FOUR_NAME_MAX_LENGTH),
         playerToken: human ? randomUUID() : null,
@@ -720,6 +725,16 @@ export class FourRoomManager {
   /** Whether the socket is SEATED in a game (a player, not a spectator): such a socket cannot queue for another game. */
   isSeated(socketId: string): boolean {
     return this.socketToSeat.has(socketId);
+  }
+
+  /** Whether the account still has something to play in a live game: a seat it was given that is still ACTIVE (not eliminated or resigned), whether it is connected,
+   * away within its grace, or taken over by a bot (it may retake it). An eliminated seat has nothing left to play, so its account may look for a new game. */
+  hasLiveSeatFor(userId: string): boolean {
+    for (const room of this.rooms.values()) {
+      if (room.status !== 'active') continue;
+      if (room.seats.some((s, seat) => s.originalHuman && s.userId === userId && room.state.status[seat] === 'active')) return true;
+    }
+    return false;
   }
 
   /** Games in progress, NEWEST first (rooms are kept in creation order, so this reads them backwards) and at most

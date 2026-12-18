@@ -45,7 +45,7 @@ const code = workflowText
   .filter((line) => !line.trim().startsWith('#'))
   .join('\n');
 for (const forbidden of ['--omit', '--audit-level', '--production', '--only=prod', '|| true', 'continue-on-error', 'audit fix']) ok(!code.includes(forbidden), `the workflow never says "${forbidden}"`);
-ok(JSON.stringify(workflow.on.push.branches) === JSON.stringify(['**']), 'it runs on a push to ANY branch');
+ok(JSON.stringify(workflow.on.push.branches) === JSON.stringify(['main']), 'it runs on a push to main (a branch is tested by its pull request: command #71, K14)');
 ok(JSON.stringify(workflow.on.pull_request.branches) === JSON.stringify(['main']), 'it runs on pull requests to main');
 ok(workflow.on.workflow_dispatch !== undefined, 'it can be started by hand');
 ok(workflow.on.schedule.length === 1, 'it has ONE schedule');

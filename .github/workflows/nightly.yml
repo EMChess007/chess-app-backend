@@ -9,11 +9,10 @@ name: Nightly extended fuzz
 # on every run (pass or fail), and opens/updates a single pinned GitHub issue when the run fails
 # (closing it automatically next time the run passes) — see the last two steps. GitHub also emails
 # the workflow file's last editor by default whenever a scheduled run fails, with no extra setup.
+# CI ECONOMY (command #71, CHECKLIST.md K14): NO schedule. A nightly run that failed every night was part of the Actions volume that got the GitHub account suspended
+# for three weeks; this suite now runs only when the user asks for it (Actions tab -> Run workflow). scripts/test-ci-economy.mjs fails if a schedule comes back.
 on:
-  schedule:
-    # 03:00 UTC every night — low-traffic hours, well clear of ci.yml's own on-push runs.
-    - cron: '0 3 * * *'
-  workflow_dispatch: {} # lets a maintainer trigger it manually from the Actions tab too.
+  workflow_dispatch: {} # by hand only, when the user asks.
 
 permissions:
   contents: read

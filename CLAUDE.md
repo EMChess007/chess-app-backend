@@ -25,6 +25,11 @@ Prisma + PostgreSQL. Production = Render (server) + Neon (DB) + Sentry; sessions
   Examples: `npm run test:horde`, `npm run test:crazyhouse`, `npm run test:multiplayer`, `npm run test:fourplayerOnline`.
 - Heavy gates (mutation, repeated 3/3 runs, nightly fuzz) only when the user asks.
 - Push, then report at once. Never wait on or poll CI.
+- CI ECONOMY (K14, command #71: the GitHub account was suspended 3 weeks over Actions volume): run ALL related tests locally -> push -> open the PR (a branch runs
+  CI only through its PR; push runs only on main) -> for a paired change, the LAST step is `gh pr edit <n> --add-label e2e` on the APP PR. Never rerun a job;
+  never start a workflow by hand (nightly fuzz included) unless the user asks; no schedules except the weekly security-audit (`npm run test:ciEconomy`).
+- LICENCES (K13): the backend is "All rights reserved" and takes NO GPL code: permissive licences only (`npm run check:licenses`, CI). After a dependency
+  change run `npm run notices` (THIRD_PARTY_NOTICES.md; `npm run test:licenses` checks it).
 - One branch per task, PR to `main`, never merge, never force-push, never skip the pre-push hook on a final commit.
 - The user merges only when CI is green (backend `test`, `security-audit`, plus the app's checks for a paired change).
 - Tests never touch :3000 / :8081 / :8082 or a deployed backend; they delete the accounts they register.

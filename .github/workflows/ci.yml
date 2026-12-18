@@ -19,18 +19,23 @@ name: CI
 # plain name used to pair unrelated branches by coincidence (two tooling branches both called
 # `workflow-yaml-precheck` made a backend run test against a frontend that predated the engine mirror).
 # The step reports its choice as a notice annotation, so the run page and the API show which ref was used.
-# Pushes to ANY branch run CI too (not just main): with branch protection requiring the `test`
-# check on main, a commit can only reach main once that exact commit already has a passing check —
-# so it has to be validated on a branch first.
+# CI ECONOMY (command #71, CHECKLIST.md K14): a branch is tested by its PULL REQUEST (every push to the PR re-runs this), main by its own push. A push to a branch
+# without a PR runs nothing: the old `push: ['**']` ran the whole suite twice per PR commit, and that volume got the GitHub account suspended for three weeks.
+# The PR's run reports on the PR's head commit, so branch protection still needs that exact commit green. A new commit cancels the previous run (concurrency).
+# scripts/test-ci-economy.mjs pins this.
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
     branches: [main]
 
 permissions:
   contents: read
   actions: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -398,6 +403,16 @@ jobs:
       - name: Run the security-audit guard tests (the workflow stays a bare npm audit, weekly, Dependabot grouped, the fixed versions in the lock; the audit itself is the security-audit job)
         working-directory: chess-app/backend
         run: npm run test:securityAudit
+
+      - name: Licences of every dependency are on the allow-list (command #71, K13; permissive only - the backend is not GPL) and the guard's own tests
+        working-directory: chess-app/backend
+        run: |
+          npm run check:licenses
+          npm run test:licenses
+
+      - name: CI economy pins (command #71, K14; no schedule but the weekly audit, PR-only branch runs, cancel the previous run)
+        working-directory: chess-app/backend
+        run: npm run test:ciEconomy
 
       - name: Production-style install and build (NODE_ENV=production skips devDependencies - the build must not need one)
         working-directory: chess-app/backend

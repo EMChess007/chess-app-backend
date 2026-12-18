@@ -86,8 +86,8 @@ Notes:
 | ecdsa-sig-formatter | 1.0.11 | Apache-2.0 | production | https://www.npmjs.com/package/ecdsa-sig-formatter |
 | ee-first | 1.1.1 | MIT | production | https://www.npmjs.com/package/ee-first |
 | encodeurl | 2.0.0 | MIT | production | https://www.npmjs.com/package/encodeurl |
-| engine.io | 6.6.10 | MIT | production | https://www.npmjs.com/package/engine.io |
-| engine.io-client | 6.6.6 | MIT | development | https://www.npmjs.com/package/engine.io-client |
+| engine.io | 6.6.13 | MIT | production | https://www.npmjs.com/package/engine.io |
+| engine.io-client | 6.6.9 | MIT | development | https://www.npmjs.com/package/engine.io-client |
 | engine.io-parser | 5.2.3 | MIT | production | https://www.npmjs.com/package/engine.io-parser |
 | es-define-property | 1.0.1 | MIT | production | https://www.npmjs.com/package/es-define-property |
 | es-errors | 1.3.0 | MIT | production | https://www.npmjs.com/package/es-errors |
@@ -150,7 +150,7 @@ Notes:
 | router | 2.2.0 | MIT | production | https://www.npmjs.com/package/router |
 | safe-buffer | 5.2.1 | MIT | production | https://www.npmjs.com/package/safe-buffer |
 | safer-buffer | 2.1.2 | MIT | production | https://www.npmjs.com/package/safer-buffer |
-| semver | 7.8.5 | ISC | production | https://www.npmjs.com/package/semver |
+| semver | 7.8.6 | ISC | production | https://www.npmjs.com/package/semver |
 | send | 1.2.1 | MIT | production | https://www.npmjs.com/package/send |
 | serve-static | 2.2.1 | MIT | production | https://www.npmjs.com/package/serve-static |
 | setprototypeof | 1.2.0 | ISC | production | https://www.npmjs.com/package/setprototypeof |
@@ -159,7 +159,7 @@ Notes:
 | side-channel-map | 1.0.1 | MIT | production | https://www.npmjs.com/package/side-channel-map |
 | side-channel-weakmap | 1.0.2 | MIT | production | https://www.npmjs.com/package/side-channel-weakmap |
 | socket.io | 4.8.3 | MIT | production | https://www.npmjs.com/package/socket.io |
-| socket.io-adapter | 2.5.8 | MIT | production | https://www.npmjs.com/package/socket.io-adapter |
+| socket.io-adapter | 2.5.9 | MIT | production | https://www.npmjs.com/package/socket.io-adapter |
 | socket.io-client | 4.8.3 | MIT | development | https://www.npmjs.com/package/socket.io-client |
 | socket.io-parser | 4.2.7 | MIT | production | https://www.npmjs.com/package/socket.io-parser |
 | statuses | 2.0.2 | MIT | production | https://www.npmjs.com/package/statuses |
@@ -171,7 +171,7 @@ Notes:
 | unpipe | 1.0.0 | MIT | production | https://www.npmjs.com/package/unpipe |
 | vary | 1.1.2 | MIT | production | https://www.npmjs.com/package/vary |
 | wrappy | 1.0.2 | ISC | production | https://www.npmjs.com/package/wrappy |
-| ws | 8.21.3 | MIT | production | https://www.npmjs.com/package/ws |
+| ws | 8.23.4 | MIT | production | https://www.npmjs.com/package/ws |
 | xmlhttprequest-ssl | 2.1.2 | MIT (reviewed) | development | https://www.npmjs.com/package/xmlhttprequest-ssl |
 | yaml | 2.9.1 | ISC | development | https://www.npmjs.com/package/yaml |
 <!-- END GENERATED npm list -->

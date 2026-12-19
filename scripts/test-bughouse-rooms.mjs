@@ -14,12 +14,21 @@ import {
   BUG_ACTION_RATE_LIMIT,
   BUG_ALL_GONE_MS,
   BUG_BOT_ELO,
+  BUG_BOT_THINK_INITIAL_DIVISOR,
+  BUG_BOT_THINK_MAX_MS,
+  BUG_BOT_THINK_MIN_MS,
+  BUG_BOT_THINK_MOVES_TO_GO,
+  BUG_BOT_THINK_SAFETY_MS,
+  BUG_BOT_THINK_SPREAD,
+  BUG_BOT_THINK_UNLIMITED_MS,
   BUG_FILL_WAIT_MS,
   BUG_FINISHED_RETENTION_MS,
   BUG_TAKEOVER_GRACE_MS,
+  bugBotThinkMs,
   resolveBugFillWaitMs,
   resolveBugGraceMs,
 } from '../src/game/bughouseConfig.ts';
+import { bughouseBotThinkMs as appBotThinkMs } from '../../src/logic/bughouseLocal.ts';
 import { BughouseRoomManager } from '../src/game/bughouseRooms.ts';
 import * as E from '../src/game/bughouse/index.ts';
 import { START, TC1, TC3, TC32, UUID, allArmedDelays, disposeAll, eventsOf, manualTimers, newGame, stubIo } from './bughouse-test-kit.mjs';
@@ -62,6 +71,66 @@ console.log('\n=== 0. The numbers, and the dev/test overrides ===');
   console.log('  ok  anything else (0, negative, fractional, too large, text, hex, exponent, empty) is ignored: the defaults');
 }
 
+console.log('\n=== 0b. Bot pacing (command #71e): a human-like pause by time control, never past the bot\'s own clock ===');
+{
+  // LITERALS (mutation rule): the numbers are written here, never read from the module under test.
+  check(BUG_BOT_THINK_MIN_MS === 1000 && BUG_BOT_THINK_MAX_MS === 8000 && BUG_BOT_THINK_UNLIMITED_MS === 5000 && BUG_BOT_THINK_SAFETY_MS === 1000, 'floor 1 s, base cap 8 s, "No time limit" 5 s, safety margin 1 s');
+  check(BUG_BOT_THINK_INITIAL_DIVISOR === 60 && BUG_BOT_THINK_SPREAD === 0.2 && BUG_BOT_THINK_MOVES_TO_GO === 30, 'base = initial / 60, spread +-20 %, clock budget over 30 moves');
+  const at = (initialMs, incrementMs, salts = [0, 1, 2, 3, 4, 5, 6, 7]) => salts.map((salt) => bugBotThinkMs({ initialMs, incrementMs }, initialMs, salt));
+  same(at(60000, 0), [1000, 1050, 1093, 1088, 1169, 1075, 1010, 1000], '1 min: about 1 s a move, never under the 1 s floor');
+  same(at(60000, 1000), [1359, 1576, 1640, 1632, 1754, 1613, 1515, 1207], '1 | 1: about 1.5 s');
+  same(at(120000, 1000), [2266, 2627, 2734, 2720, 2923, 2689, 2525, 2011], '2 | 1: about 2.5 s');
+  same(at(180000, 0), [2719, 3152, 3281, 3264, 3508, 3227, 3030, 2414], '3 min: about 3 s');
+  same(at(180000, 2000), [3626, 4203, 4374, 4352, 4677, 4303, 4041, 3218], '3 | 2: about 4 s');
+  same(at(300000, 0), [4532, 5254, 5468, 5440, 5847, 5379, 5051, 4023], '5 min: about 5 s');
+  same(at(300000, 5000), [6799, 7881, 8202, 8160, 8770, 8069, 7577, 6035], '5 | 5: about 7.5 s');
+  for (const [initialMs, incrementMs] of [[600000, 0], [900000, 10000], [3600000, 0], [86400000, 0]]) {
+    same(at(initialMs, incrementMs), [7252, 8406, 8749, 8704, 9355, 8607, 8082, 6437], `${initialMs / 60000} min${incrementMs ? ` | ${incrementMs / 1000}` : ''}: the 8 s cap (6.4 .. 9.6 s), so a long game is not glacial`);
+  }
+  same(at(0, 0), [4533, 5254, 5469, 5440, 5847, 5380, 5051, 4023], '"No time limit": about 5 s (no clock runs, so no clock limit)');
+  same(bugBotThinkMs({ initialMs: 0, incrementMs: 0 }, 0, 0), 4533, '...even with the 0 its clock shows');
+  // the bot's own clock: low -> much faster, and always at least 1 s short of its flag
+  const low = (initialMs, incrementMs, remainingMs) => bugBotThinkMs({ initialMs, incrementMs }, remainingMs, 0);
+  same([low(180000, 0, 30000), low(180000, 0, 10000), low(180000, 0, 2000), low(180000, 0, 1000), low(180000, 0, 500), low(180000, 0, 0)], [966, 300, 33, 0, 0, 0], '3 min with 30 s / 10 s / 2 s / 1 s / 0.5 s / 0 left: 966 / 300 / 33 / 0 / 0 / 0 ms');
+  same([low(60000, 0, 25000), low(3600000, 0, 60000), low(300000, 5000, 3000), low(300000, 5000, 1500)], [800, 1966, 2000, 500], 'low clocks go under the floor (1 min at 25 s: 800 ms; 60 min at 1 min: 1966 ms); with an increment the pause still stops 1 s before the flag (5 | 5 at 3 s: 2000; at 1.5 s: 500)');
+  let worst = Infinity;
+  let parity = 0;
+  let checked = 0;
+  for (const tc of E.BUGHOUSE_TIME_CONTROLS) {
+    const top = Math.max(tc.initialMs, 20000);
+    for (let remainingMs = 0; remainingMs <= top; remainingMs += Math.max(1, Math.floor(top / 499))) {
+      for (let salt = 0; salt < 8; salt++) {
+        const ms = bugBotThinkMs(tc, remainingMs, salt);
+        assert.ok(Number.isSafeInteger(ms) && ms >= 0, `a whole, non-negative pause (${ms})`);
+        if (tc.initialMs > 0) {
+          assert.ok(remainingMs <= 1000 ? ms === 0 : ms <= remainingMs - 1000, `never within 1 s of the flag (${JSON.stringify(tc)}, ${remainingMs} left: ${ms})`);
+          if (remainingMs >= 60000) worst = Math.min(worst, ms);
+        }
+        if (ms !== appBotThinkMs(tc, remainingMs, salt)) parity++;
+        checked++;
+      }
+    }
+  }
+  check(parity === 0 && checked > 50000, `the app's Local bot (src/logic/bughouseLocal.ts) pauses exactly as the server's on ${checked} inputs (every control, clocks 0..full, eight seeds)`);
+  check(worst === 1000, 'with a minute or more on its clock a bot never moves faster than the 1 s floor, in any control');
+  passed++;
+  console.log('  ok  every pause is a whole number of ms and ends at least 1 s before the bot\'s own flag');
+  // a bot-vs-bot board plays 100 moves a side without flagging in every timed control, and a 60-minute one takes ~13 minutes a side for them (not 1-2 minutes)
+  const sideOf = (tc) => {
+    let remainingMs = tc.initialMs;
+    let used = 0;
+    for (let move = 0; move < 100; move++) {
+      const ms = bugBotThinkMs(tc, remainingMs, move * 4);
+      remainingMs = remainingMs - ms + tc.incrementMs;
+      used += ms;
+    }
+    return { used, remainingMs };
+  };
+  check(E.BUGHOUSE_TIME_CONTROLS.filter((tc) => tc.initialMs > 0).every((tc) => sideOf(tc).remainingMs > 1000), 'a bot playing 100 moves at this pace never runs its own clock out, in any control');
+  same(sideOf({ initialMs: 3600000, incrementMs: 0 }).used, 804195, '60 min: 100 bot moves take 804 s (13.4 min) of one side\'s clock');
+  same(sideOf({ initialMs: 60000, incrementMs: 0 }).used, 56397, '1 min: 100 bot moves take 56.4 s and leave the bot 3.6 s');
+}
+
 console.log('\n=== 1. Creation: what every player receives ===');
 {
   const g = newGame({ names: ['Ann', 'Bob', 'Cy', 'Di'] });
@@ -80,10 +149,22 @@ console.log('\n=== 1. Creation: what every player receives ===');
 
   const bots = newGame({ kinds: ['bot', 'human', 'bot', 'human'], tc: TC1 });
   same(bots.pending(), { clock: 2, bot: 2, allGone: false, graces: 0 }, 'a bot on White of both boards: a bot timer on each board');
-  same(bots.clock.pending().filter((h) => h.ms !== 60000).map((h) => h.ms), [200, 200], '...armed for 200 ms in bullet (1 min)');
+  same(bots.clock.pending().filter((h) => h.ms !== 60000).map((h) => h.ms), [1000, 1093], '...armed for the human-like bullet pace (1 min: base 1 s, seeded spread by seq 0 and seats 0 / 2, never under 1 s)');
+  bots.clock.advance(999);
+  check(bots.match().boards.A.plies === 0 && bots.match().boards.B.plies === 0, '...and no bot has moved 999 ms in (the 1 s floor)');
+  bots.clock.advance(1);
+  check(bots.match().boards.A.plies === 1 && bots.match().boards.B.plies === 0, '...board A\'s bot moves at 1000 ms, board B\'s not yet');
+  bots.clock.advance(93);
+  check(bots.match().boards.B.plies === 1, '...board B\'s at 1093 ms');
   disposeAll();
   const blitz = newGame({ kinds: ['bot', 'human', 'human', 'human'] });
-  same(blitz.clock.pending().filter((h) => h.ms !== 180000).map((h) => h.ms), [450], 'a bot that thinks 450 ms in a blitz control');
+  same(blitz.clock.pending().filter((h) => h.ms !== 180000).map((h) => h.ms), [2719], 'a bot that thinks 2719 ms in 3 min (base 3 s, seeded spread)');
+  disposeAll();
+  const slow = newGame({ kinds: ['bot', 'human', 'human', 'human'], tc: { initialMs: 3600000, incrementMs: 0 } });
+  same(slow.clock.pending().filter((h) => h.ms !== 3600000).map((h) => h.ms), [7252], 'a bot that thinks 7252 ms in 60 min (base capped at 8 s, seeded spread)');
+  disposeAll();
+  const unlimited = newGame({ kinds: ['bot', 'human', 'human', 'human'], tc: { initialMs: 0, incrementMs: 0 } });
+  same(unlimited.clock.pending().map((h) => h.ms), [4533], '"No time limit": no clock timer, a bot that thinks 4533 ms (base 5 s, seeded spread)');
   disposeAll();
 }
 {
@@ -326,7 +407,7 @@ console.log('\n=== 7. HP8: a stuck player waits for the partner\'s capture ===')
   b.clock.jump(1000);
   b.mv(2, 'B', 'a1', 'a8');
   same(b.pending().bot, 1, 'the partner\'s capture un-sticks the bot: its move is scheduled');
-  b.clock.advance(450);
+  b.clock.advance(3227);
   check(b.match().boards.A.plies === 1 && b.room().log.at(-1).seat === 1 && b.room().log.at(-1).san.startsWith('R@'), 'the bot answered the check with a drop of the rook (the only legal action)');
   disposeAll();
 }
@@ -381,7 +462,7 @@ console.log('\n=== 10. Takeover, hand-back and the all-gone void (B19, rule 22) 
   check(g.match().result === null, 'a disconnect never loses the match');
   // seat 0 moves; seat 1 (a bot now) answers after its think time
   check(g.mv(0, 'A', 'e2', 'e4').ok === true && g.pending().bot === 1, 'seat 0 moves: the bot on board A is scheduled');
-  g.clock.advance(450);
+  g.clock.advance(3227);
   check(g.match().boards.A.plies === 2 && g.room().log.at(-1).seat === 1, 'the bot played black\'s reply through the funnel');
   // hand-back: the human returns on a new socket
   g.clear();
@@ -536,7 +617,7 @@ console.log('\n=== 14. A faulty bot can never stall a board or take the loop dow
   console.error = (...args) => errors.push(args.join(' '));
   for (const [label, chooser] of Object.entries(bad)) {
     const g = newGame({ kinds: ['bot', 'human', 'human', 'human'], chooseBotAction: chooser });
-    g.clock.advance(450);
+    g.clock.advance(2719);
     check(g.match().boards.A.plies === 1 && g.room().log[0].seat === 0, `a bot that ${label}: the first legal action is played instead`);
     disposeAll();
   }
@@ -546,12 +627,12 @@ console.log('\n=== 14. A faulty bot can never stall a board or take the loop dow
 {
   // the bot's pending move survives a commit on the OTHER board (no postponement), and is replaced when its own board moves
   const g = newGame({ kinds: ['bot', 'human', 'human', 'human'], chooseBotAction: () => ({ kind: 'move', board: 'A', from: 'e2', to: 'e4' }) });
-  const [pending] = g.clock.pending().filter((h) => h.ms === 450);
+  const [pending] = g.clock.pending().filter((h) => h.ms === 2719);
   g.clock.advance(100);
   g.mv(2, 'B', 'e2', 'e4'); // a commit on board B
-  const still = g.clock.pending().filter((h) => h.ms === 450);
+  const still = g.clock.pending().filter((h) => h.ms === 2719);
   check(still.length === 1 && still[0] === pending && still[0].due === pending.due, 'a commit on the other board leaves the bot\'s pending move exactly where it was (same timer, same due instant)');
-  g.clock.advance(350);
+  g.clock.advance(2619);
   check(g.match().boards.A.plies === 1, 'and it plays on time');
   disposeAll();
 }
@@ -559,7 +640,7 @@ console.log('\n=== 14. A faulty bot can never stall a board or take the loop dow
   // humans that never move lose on time with a bot at the table: the earliest deadline (seat 2, running since the start) loses
   const g = newGame({ kinds: ['bot', 'human', 'human', 'human'], chooseBotAction: (m, s) => E.firstLegalAction(m, s) });
   g.clock.advance(180000);
-  same(g.match().result, { winnerTeam: 1, reason: 'flag', board: 'B', loserSeat: 2 }, 'the bot played its move; the humans never did: seat 2 (deadline 180000) flags before seat 1 (deadline 180450)');
+  same(g.match().result, { winnerTeam: 1, reason: 'flag', board: 'B', loserSeat: 2 }, 'the bot played its move; the humans never did: seat 2 (deadline 180000) flags before seat 1 (deadline 182719)');
   disposeAll();
 }
 
@@ -667,13 +748,13 @@ console.log('\n=== 16. Pins for the second lines of defence, the exact refusals 
   const calls = [];
   const rng = () => 0.5;
   const g = newGame({ kinds: ['bot', 'human', 'human', 'human'], botRng: rng, elos: [900, undefined, undefined, undefined], chooseBotAction: (match, seat, elo, r) => (calls.push({ match, seat, elo, r }), E.firstLegalAction(match, seat)) });
-  g.clock.advance(450);
+  g.clock.advance(2719);
   check(calls.length === 1 && calls[0].seat === 0 && calls[0].elo === 900 && calls[0].r === rng && calls[0].match.seq === 0, 'the chooser is called with the match, the seat, the seat\'s own strength (900) and the injected bot random stream');
   disposeAll();
   const h = newGame({ botRng: rng, chooseBotAction: (match, seat, elo, r) => (calls.push({ match, seat, elo, r }), E.firstLegalAction(match, seat)) });
   h.disconnect(0);
   h.clock.advance(45000);
-  h.clock.advance(450);
+  h.clock.advance(2719);
   const last = calls.at(-1);
   check(last.seat === 0 && last.elo === 1200, 'a takeover bot is asked at 1200');
   disposeAll();
@@ -866,13 +947,13 @@ console.log('\n=== 17. More pins: promotion, drops under the rate limit, the wor
   for (const id of [one.id, two.roomId]) for (const h of Object.values(mgr.rooms.get(id).clockTimers)) clock.timers.clearTimer(h);
 }
 {
-  // the think delay: bullet is 200 ms up to and including 2 | 1, 450 ms above; the labels
+  // the think delay scales with the control (2 | 1: base 2.5 s; 3 | 2: base 4 s; seat 0, seq 0); the labels
   const bullet = newGame({ kinds: ['bot', 'human', 'human', 'human'], tc: { initialMs: 120000, incrementMs: 1000 } });
-  same(bullet.clock.pending().filter((h) => h.ms < 1000).map((h) => h.ms), [200], '2 | 1 is bullet: the bot thinks 200 ms');
+  same(bullet.clock.pending().filter((h) => h.ms !== 120000).map((h) => h.ms), [2266], '2 | 1: the bot thinks 2266 ms');
   same(eventsOf(bullet.io, 'bug_match_found', 'S1')[0].payload.timeControlLabel, '2 | 1', '...and its label is "2 | 1"');
   disposeAll();
   const blitz = newGame({ kinds: ['bot', 'human', 'human', 'human'], tc: { initialMs: 180000, incrementMs: 2000 } });
-  same(blitz.clock.pending().filter((h) => h.ms < 1000).map((h) => h.ms), [450], '3 | 2 is not bullet: 450 ms');
+  same(blitz.clock.pending().filter((h) => h.ms !== 180000).map((h) => h.ms), [3626], '3 | 2: 3626 ms');
   disposeAll();
   const one = newGame({ tc: TC1 });
   same(eventsOf(one.io, 'bug_match_found', 'S0')[0].payload.timeControlLabel, '1 min', 'the label of the 1-minute control is "1 min"');
@@ -907,7 +988,7 @@ console.log('\n=== 17. More pins: promotion, drops under the rate limit, the wor
   const clock = manualTimers();
   const mgr = new BughouseRoomManager(stubIo(), { timers: clock.timers, chooseBotAction: (m, s, elo) => (calls.push(elo), E.firstLegalAction(m, s)) });
   const created = mgr.createRoom({ seats: [{ kind: 'bot', socketId: null, name: 'b' }, { kind: 'human', socketId: 'S1', name: 'h' }, { kind: 'human', socketId: 'S2', name: 'h' }, { kind: 'human', socketId: 'S3', name: 'h' }], timeControl: TC3 });
-  clock.advance(450);
+  clock.advance(2719);
   same(calls, [1200], 'a fill bot given no strength is asked at 1200 (Amateur)');
   const room = mgr.rooms.get(created.roomId);
   for (const h of Object.values(room.clockTimers)) clock.timers.clearTimer(h);

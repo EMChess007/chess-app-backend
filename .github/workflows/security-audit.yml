@@ -8,8 +8,9 @@ name: security-audit
 # Fixing a red run, in this order: upgrade the direct dependency; an `overrides` pin of the transitive package, after the suites pass; remove or replace the dependency; a reviewed patch.
 # Never `npm audit fix --force`. scripts/test-security-audit.mjs (`npm run test:securityAudit`) pins this file, so the guard cannot be weakened quietly.
 on:
+  # CI ECONOMY (command #71, K14): PRs + pushes to main only, a new commit cancels the old run; the weekly schedule stays (the only scheduled workflow left here).
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
     branches: [main]
   schedule:
@@ -19,6 +20,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: security-audit-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   security-audit:

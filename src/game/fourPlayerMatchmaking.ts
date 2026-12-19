@@ -128,6 +128,14 @@ export class FourPlayerMatchmaker {
     return this.socketToKey.has(socketId);
   }
 
+  /** Whether the account waits in some lobby from a socket OTHER than `exceptSocketId` (one account, one seat: accountSeats.ts). */
+  holdsAccount(userId: string, exceptSocketId: string): boolean {
+    for (const lobby of this.lobbies.values()) {
+      if (lobby.entries.some((e) => e.userId === userId && e.socketId !== exceptSocketId)) return true;
+    }
+    return false;
+  }
+
   /** Total humans waiting, over every lobby. */
   size(): number {
     return this.socketToKey.size;
@@ -180,7 +188,8 @@ export class FourPlayerMatchmaker {
     for (const e of entries) this.socketToKey.delete(e.socketId);
     if (lobby.entries.length === 0) this.lobbies.delete(lobby.key);
 
-    const humans: FourSeatSetup[] = entries.map((e) => ({ kind: 'human', socketId: e.socketId, name: e.name }));
+    // (a guest's seat carries no userId at all; a signed-in one carries it for hasLiveSeatFor - one account, one seat)
+    const humans: FourSeatSetup[] = entries.map((e) => ({ kind: 'human', socketId: e.socketId, name: e.name, ...(e.userId ? { userId: e.userId } : {}) }));
     const bots: FourSeatSetup[] = Array.from({ length: 4 - entries.length }, () => ({ kind: 'bot', socketId: null, name: FOUR_BOT_NAME, elo: FOUR_BOT_ELO, botReason: 'fill' }));
     const seats = shuffled([...humans, ...bots], this.randomInt) as FourSeatSetups;
     try {

@@ -19,6 +19,7 @@
  *  - `disconnect` leaves the queue AND tells the room manager (grace countdown, takeover, all-gone), each guarded so one cannot skip the other.
  */
 import type { Server, Socket } from 'socket.io';
+import { ALREADY_IN_A_QUEUE, accountSeatsFor } from './accountSeats.js';
 import { prisma } from '../lib/prisma.js';
 import { verifyToken } from '../lib/jwt.js';
 import { clientIpOf, resolveTrustedHops } from '../lib/clientIp.js';
@@ -182,7 +183,7 @@ export function registerFourPlayerHandlers(
       }
     },
     startWithBots: (members: FriendRoomMember[], timeControl, timeControlLabel, variant) => {
-      const humans: FourSeatSetup[] = members.map((m) => ({ kind: 'human', socketId: m.socketId, name: m.name }));
+      const humans: FourSeatSetup[] = members.map((m) => ({ kind: 'human', socketId: m.socketId, name: m.name, ...(m.userId ? { userId: m.userId } : {}) }));
       const bots: FourSeatSetup[] = Array.from({ length: 4 - humans.length }, () => ({ kind: 'bot', socketId: null, name: FOUR_BOT_NAME, elo: FOUR_BOT_ELO, botReason: 'fill' }));
       const seats = shuffled([...humans, ...bots], randomInt) as FourSeatSetups;
       const startSnapshot = deps.startSnapshotFor?.(variant);
@@ -192,6 +193,12 @@ export function registerFourPlayerHandlers(
     isBusy: (socketId) => rooms.isSeated(socketId) || matchmaker.isQueued(socketId),
   });
   setInterval(() => friendRooms.sweep(), 5 * 60 * 1000).unref();
+  // One account, one seat (command #70, accountSeats.ts): the 4-seat family's answer (4 Player, 4P Giveaway, Chaturaji).
+  const accountSeats = accountSeatsFor(io);
+  accountSeats.register('four', (accountId, callerSocketId) =>
+    rooms.hasLiveSeatFor(accountId) ? 'playing' : matchmaker.holdsAccount(accountId, callerSocketId) || friendRooms.holdsAccount(accountId, callerSocketId) ? 'searching' : null
+  );
+  accountSeats.registerQueue('four', (socketId) => matchmaker.isQueued(socketId));
 
   io.on('connection', (socket) => {
     const userId = userIdOf(socket);
@@ -207,12 +214,19 @@ export function registerFourPlayerHandlers(
       const ip = clientIpOf({ peer: socket.handshake?.address ?? '', forwardedFor: socket.handshake?.headers?.['x-forwarded-for'] }, trustedProxyHops);
       return { socketId: socket.id, userId, name, ip };
     };
+    /** One account, one seat (command #70): this account already searching or playing from ANOTHER socket, in any family. Null for a guest. */
+    const accountRefusal = (): { ok: false; error: string } | null => {
+      const busy = accountSeats.refusalFor(userId, socket.id);
+      return busy ? { ok: false, error: busy.error } : null;
+    };
 
     listen(socket, 'four_room_create', async (payload, reply) => {
       const parsed = validateFourRoomCreate(payload);
       if (!parsed.ok) return reply(parsed);
       const caller = await callerOf();
       if (!socket.connected) return;
+      const busy = accountRefusal();
+      if (busy) return reply(busy);
       const created = friendRooms.create(caller, parsed.value.timeControl, parsed.value.variant);
       reply(created.ok ? created : { ok: false, error: created.error });
     });
@@ -221,6 +235,9 @@ export function registerFourPlayerHandlers(
       const parsed = validateFourRoomJoin(payload);
       const caller = await callerOf();
       if (!socket.connected) return;
+      // (who the caller is is answered before the code is looked at, as friendRooms.join does for its own refusals: not a guess)
+      const busy = accountRefusal();
+      if (busy) return reply(busy);
       const joined = friendRooms.join(caller, parsed.ok ? parsed.value.code : null);
       reply(joined.ok ? joined : { ok: false, error: joined.error });
     });
@@ -243,7 +260,9 @@ export function registerFourPlayerHandlers(
             ? { ok: false, error: 'You are already in a queue.' }
             : friendRooms.viewFor(socket.id) !== null
               ? { ok: false, error: 'Leave your friend room first, or start from it.' }
-              : null;
+              : accountSeats.queuedInAnotherFamily('four', socket.id) // one queue entry per socket across the families (command #70c)
+                ? { ok: false, error: ALREADY_IN_A_QUEUE }
+                : accountRefusal();
       const early = refusal();
       if (early) return reply(early);
 

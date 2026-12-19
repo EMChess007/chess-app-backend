@@ -957,6 +957,15 @@ export class RoomManager {
     }
   }
 
+  /** Whether the account plays a game that is still running (connected or within its abandonment window): one account, one seat (accountSeats.ts).
+   * A tournament game is a room here too, so it counts. */
+  hasLiveSeatFor(userId: string): boolean {
+    for (const room of this.rooms.values()) {
+      if (room.status === 'active' && (room.players.w.userId === userId || room.players.b.userId === userId)) return true;
+    }
+    return false;
+  }
+
   /** Called from the io-level 'disconnect' handler for every socket, regardless of whether it
    * was actually in a room — a no-op if it wasn't. */
   handleDisconnect(socketId: string): void {

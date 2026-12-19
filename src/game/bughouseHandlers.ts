@@ -12,6 +12,7 @@
  *  - `disconnect` leaves the queue AND tells the room manager (grace countdown, takeover, all-gone), each guarded so one cannot skip the other.
  */
 import type { Server, Socket } from 'socket.io';
+import { ALREADY_IN_A_QUEUE, accountSeatsFor } from './accountSeats.js';
 import { prisma } from '../lib/prisma.js';
 import { verifyToken } from '../lib/jwt.js';
 import { clientIpOf, resolveTrustedHops } from '../lib/clientIp.js';
@@ -144,6 +145,12 @@ export function registerBughouseHandlers(io: Server, deps: BugHandlerDeps = {}):
     isBusy: (socketId) => rooms.isSeated(socketId) || matchmaker.isQueued(socketId),
   });
   setInterval(() => friendRooms.sweep(), BUG_ROOM_SWEEP_MS).unref();
+  // One account, one seat (command #70, accountSeats.ts): the Bughouse family's answer.
+  const accountSeats = accountSeatsFor(io);
+  accountSeats.register('bughouse', (accountId, callerSocketId) =>
+    rooms.hasLiveSeatFor(accountId) ? 'playing' : matchmaker.holdsAccount(accountId, callerSocketId) || friendRooms.holdsAccount(accountId, callerSocketId) ? 'searching' : null
+  );
+  accountSeats.registerQueue('bughouse', (socketId) => matchmaker.isQueued(socketId));
 
   io.on('connection', (socket) => {
     const userId = userIdOf(socket);
@@ -159,12 +166,19 @@ export function registerBughouseHandlers(io: Server, deps: BugHandlerDeps = {}):
       const ip = clientIpOf({ peer: socket.handshake?.address ?? '', forwardedFor: socket.handshake?.headers?.['x-forwarded-for'] }, trustedProxyHops);
       return { socketId: socket.id, userId, name, ip };
     };
+    /** One account, one seat (command #70): this account already searching or playing from ANOTHER socket, in any family. Null for a guest. */
+    const accountRefusal = () => {
+      const busy = accountSeats.refusalFor(userId, socket.id);
+      return busy ? bugRefusal('invalidRequest', busy.error) : null;
+    };
 
     listen(socket, 'bug_room_create', async (payload, reply) => {
       const parsed = validateBugRoomCreate(payload);
       if (!parsed.ok) return reply(parsed);
       const caller = await callerOf();
       if (!socket.connected) return;
+      const busy = accountRefusal();
+      if (busy) return reply(busy);
       reply(friendRooms.create(caller, parsed.value.timeControl));
     });
     listen(socket, 'bug_room_join', async (payload, reply) => {
@@ -172,6 +186,9 @@ export function registerBughouseHandlers(io: Server, deps: BugHandlerDeps = {}):
       const parsed = validateBugRoomJoin(payload);
       const caller = await callerOf();
       if (!socket.connected) return;
+      // (who the caller is is answered before the code is looked at, as friendRooms.join does for its own refusals: not a guess)
+      const busy = accountRefusal();
+      if (busy) return reply(busy);
       reply(friendRooms.join(caller, parsed.ok ? parsed.value.code : null));
     });
     listen(socket, 'bug_room_leave', (_payload, reply) => reply(friendRooms.leave(socket.id)));
@@ -191,7 +208,9 @@ export function registerBughouseHandlers(io: Server, deps: BugHandlerDeps = {}):
             ? bugRefusal('invalidRequest', 'You are already in a queue.')
             : friendRooms.viewFor(socket.id) !== null
               ? bugRefusal('invalidRequest', 'Leave your friend room first, or start from it.')
-              : null;
+              : accountSeats.queuedInAnotherFamily('bughouse', socket.id) // one queue entry per socket across the families (command #70c)
+                ? bugRefusal('invalidRequest', ALREADY_IN_A_QUEUE)
+                : accountRefusal();
       const early = refusal();
       if (early) return reply(early);
 

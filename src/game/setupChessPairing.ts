@@ -161,6 +161,14 @@ export class SetupChessPairingManager {
     return { ok: true };
   }
 
+  /** Whether the account is one side of a pairing still placing its armies (a seat in a game about to start): one account, one seat (accountSeats.ts). */
+  hasLiveSeatFor(userId: string): boolean {
+    for (const pairing of this.pairings.values()) {
+      if (pairing.a.userId === userId || pairing.b.userId === userId) return true;
+    }
+    return false;
+  }
+
   /** Called from the io-level 'disconnect' handler for every socket — a no-op if it wasn't
    * mid-setup. The remaining player can't be matched into an incomplete room, so the fairest
    * outcome is just telling them their opponent left and letting them back out to try again. */

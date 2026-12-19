@@ -93,6 +93,15 @@ export class ChallengeManager {
     this.challenges.delete(code);
   }
 
+  /** Whether the account has a pending (unexpired) challenge made from a socket OTHER than `exceptSocketId` (one account, one seat: accountSeats.ts). */
+  holdsAccount(userId: string, exceptSocketId: string): boolean {
+    const now = Date.now();
+    for (const challenge of this.challenges.values()) {
+      if (challenge.creatorUserId === userId && challenge.creatorSocketId !== exceptSocketId && now - challenge.createdAt <= CHALLENGE_TTL_MS) return true;
+    }
+    return false;
+  }
+
   /** Called on disconnect — a code whose creator left can no longer be joined. */
   removeByCreator(socketId: string): void {
     for (const [code, challenge] of this.challenges) {

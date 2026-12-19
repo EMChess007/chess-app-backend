@@ -310,6 +310,14 @@ export class FriendRooms<T, X = undefined, V = unknown> {
   }
 
   /** The room a socket is in, as that member sees it, or null. */
+  /** Whether the account is a member of a room (open or queued) from a socket OTHER than `exceptSocketId` (one account, one seat: accountSeats.ts). */
+  holdsAccount(userId: string, exceptSocketId: string): boolean {
+    const code = this.byUser.get(userId);
+    const room = code === undefined ? undefined : this.rooms.get(code);
+    if (!room) return false;
+    return [room.host, ...room.friends].some((m) => m.userId === userId && m.socketId !== exceptSocketId);
+  }
+
   viewFor(socketId: string): V | null {
     const room = this.roomOf(socketId);
     return room === null ? null : this.viewOf(room, room.host.socketId === socketId ? 'host' : 'friend');

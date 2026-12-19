@@ -27,12 +27,33 @@ export interface AccountRefusal {
   error: string;
 }
 
+/** The sentence for a socket that already waits in ANOTHER family's queue: the families' own "already queued" sentence (4-seat and Bughouse use it word for word). */
+export const ALREADY_IN_A_QUEUE = 'You are already in a queue.';
+
 export class AccountSeats {
   private probes = new Map<string, AccountProbe>();
+  private queues = new Map<string, (socketId: string) => boolean>();
 
   /** Registers (or replaces) the probe of one family, e.g. 'twoPlayer', 'four', 'bughouse'. */
   register(family: string, probe: AccountProbe): void {
     this.probes.set(family, probe);
+  }
+
+  /**
+   * ONE QUEUE ENTRY PER SOCKET ACROSS THE FAMILIES (command #70c). The account probes above ignore what the calling socket itself holds, so ONE socket (the app's singleton
+   * connection) could wait in the 2-player queue and in the 4-seat or Bughouse lobby at once and be matched twice. Each family registers "is this socket in my queue?";
+   * a queue join asks `queuedInAnotherFamily` first and is REFUSED with ALREADY_IN_A_QUEUE - the rule the 4-seat and Bughouse lobbies already apply within their own
+   * family (the app's queue screens show the refusal on their error line and always leave their queue when closed, so the app never needs the other behaviour).
+   * Applies to guests too: it is a per-socket rule.
+   */
+  registerQueue(family: string, isQueued: (socketId: string) => boolean): void {
+    this.queues.set(family, isQueued);
+  }
+
+  /** Whether `socketId` waits in the queue of a family other than `family`. */
+  queuedInAnotherFamily(family: string, socketId: string): boolean {
+    for (const [other, isQueued] of this.queues) if (other !== family && isQueued(socketId)) return true;
+    return false;
   }
 
   /** What the account holds elsewhere; 'playing' wins over 'searching' (the app then offers the rejoin). */

@@ -12,7 +12,7 @@
  *  - `disconnect` leaves the queue AND tells the room manager (grace countdown, takeover, all-gone), each guarded so one cannot skip the other.
  */
 import type { Server, Socket } from 'socket.io';
-import { accountSeatsFor } from './accountSeats.js';
+import { ALREADY_IN_A_QUEUE, accountSeatsFor } from './accountSeats.js';
 import { prisma } from '../lib/prisma.js';
 import { verifyToken } from '../lib/jwt.js';
 import { clientIpOf, resolveTrustedHops } from '../lib/clientIp.js';
@@ -150,6 +150,7 @@ export function registerBughouseHandlers(io: Server, deps: BugHandlerDeps = {}):
   accountSeats.register('bughouse', (accountId, callerSocketId) =>
     rooms.hasLiveSeatFor(accountId) ? 'playing' : matchmaker.holdsAccount(accountId, callerSocketId) || friendRooms.holdsAccount(accountId, callerSocketId) ? 'searching' : null
   );
+  accountSeats.registerQueue('bughouse', (socketId) => matchmaker.isQueued(socketId));
 
   io.on('connection', (socket) => {
     const userId = userIdOf(socket);
@@ -207,7 +208,9 @@ export function registerBughouseHandlers(io: Server, deps: BugHandlerDeps = {}):
             ? bugRefusal('invalidRequest', 'You are already in a queue.')
             : friendRooms.viewFor(socket.id) !== null
               ? bugRefusal('invalidRequest', 'Leave your friend room first, or start from it.')
-              : accountRefusal();
+              : accountSeats.queuedInAnotherFamily('bughouse', socket.id) // one queue entry per socket across the families (command #70c)
+                ? bugRefusal('invalidRequest', ALREADY_IN_A_QUEUE)
+                : accountRefusal();
       const early = refusal();
       if (early) return reply(early);
 

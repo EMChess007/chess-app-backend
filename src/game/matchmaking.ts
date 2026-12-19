@@ -79,6 +79,11 @@ export class Matchmaker {
     return this.queue.length < before;
   }
 
+  /** Whether `socketId` waits in this queue (one queue entry per socket across the families: accountSeats.ts `queuedInAnotherFamily`). */
+  isQueued(socketId: string): boolean {
+    return this.queue.some((q) => q.socketId === socketId);
+  }
+
   /** Whether the account waits in the queue from a socket OTHER than `exceptSocketId` (one account, one seat: accountSeats.ts). */
   holdsAccount(userId: string, exceptSocketId: string): boolean {
     return this.queue.some((q) => q.userId === userId && q.socketId !== exceptSocketId);

@@ -339,6 +339,56 @@ console.log('\n=== 8. Leaving as a decision frees the account at once; a disconn
   for (const s of [b2, c2, ...bGuests, ...cGuests]) s.disconnect();
 }
 
+// (command #70c) ONE socket - the app's singleton connection - may wait in ONE queue across the families: the account probes ignore what the caller itself holds,
+// so before #70c one socket could sit in the 2-player queue AND the 4-seat / Bughouse lobby. The join is refused with the families' own "already queued" sentence.
+console.log('\n=== 9. One socket, one queue across ALL families (command #70c) ===');
+{
+  const Q = 'user-one-socket';
+  const q = await connect('q', Q);
+  check((await ask(q, 'join_queue', { timeControl: TC2 })).ok === true, 'the socket waits in the 2-player queue');
+  check(refusedWith(await ask(q, 'four_join_queue', { timeControl: TC4, variant: 'ffa' }), 'You are already in a queue.'), 'the SAME socket is refused in the 4-seat queue');
+  check(refusedWith(await ask(q, 'bug_join_queue', { timeControl: TCB }), 'You are already in a queue.'), '...and in the Bughouse queue');
+  check(four.matchmaker.size() === 0 && bug.matchmaker.size() === 0, 'neither lobby holds the socket');
+  assert.ok((await ask(q, 'leave_queue', {})).ok);
+  check((await ask(q, 'four_join_queue', { timeControl: TC4, variant: 'ffa' })).ok === true, 'leaving the 2-player queue frees it: the socket waits in the 4-seat lobby');
+  check(refusedWith(await ask(q, 'join_queue', { timeControl: TC2 }), 'You are already in a queue.'), 'now the 2-player queue refuses the same socket');
+  check(refusedWith(await ask(q, 'bug_join_queue', { timeControl: TCB }), 'You are already in a queue.'), '...and so does the Bughouse queue');
+  assert.ok((await ask(q, 'four_leave_queue', {})).ok);
+  check((await ask(q, 'bug_join_queue', { timeControl: TCB })).ok === true, 'the socket waits in the Bughouse lobby');
+  check(refusedWith(await ask(q, 'join_queue', { timeControl: TC2 }), 'You are already in a queue.'), 'the 2-player queue refuses it');
+  check(refusedWith(await ask(q, 'four_join_queue', { timeControl: TC4, variant: 'ffa' }), 'You are already in a queue.'), '...and so does the 4-seat queue');
+  assert.ok((await ask(q, 'bug_leave_queue', {})).ok);
+  const guest = await connect('qg');
+  check((await ask(guest, 'join_queue', { timeControl: TC2 })).ok === true, 'a guest socket queues (2-player)');
+  check(refusedWith(await ask(guest, 'four_join_queue', { timeControl: TC4, variant: 'ffa' }), 'You are already in a queue.'), 'the per-socket rule holds for a guest too');
+  assert.ok((await ask(guest, 'leave_queue', {})).ok);
+  for (const s of [q, guest]) s.disconnect();
+}
+
+// (command #70c) A RESUMED 2-player game (a new socket after a restart) is seated on the server only once its `rejoin_game` is answered: a resign sent before that is
+// refused, so the app's "Resign and leave" waits for the rejoin's answer (app src/logic/leaveSeat.ts `leaveAfterRejoin`). This proves both halves over real sockets.
+console.log('\n=== 10. A resumed game: resign before the rejoin is refused, after its answer it ends the game (command #70c) ===');
+{
+  const R = 'user-resume-leave';
+  const [r1, rg] = [await connect('r1', R), await connect('rg')];
+  const fr = waitFor(r1, 'match_found');
+  const fg = waitFor(rg, 'match_found');
+  assert.ok((await ask(r1, 'join_queue', { timeControl: TC2 })).ok && (await ask(rg, 'join_queue', { timeControl: TC2 })).ok);
+  const [mr] = await Promise.all([fr, fg]);
+  r1.disconnect();
+  const r2 = await connect('r2', R);
+  const early = await ask(r2, 'resign', { roomId: mr.roomId });
+  check(early && early.ok === false, `a resign from the new socket BEFORE its rejoin is refused (${early?.error})`);
+  const over = waitFor(rg, 'game_over');
+  const back = await ask(r2, 'rejoin_game', { roomId: mr.roomId, playerToken: mr.playerToken });
+  check(back && back.ok === true, 'the rejoin is answered');
+  check((await ask(r2, 'resign', { roomId: mr.roomId })).ok === true, 'the resign sent AFTER the rejoin answer is accepted');
+  check((await over)?.reason === 'resignation', 'the opponent is told the game ended by resignation');
+  check((await ask(r2, 'join_queue', { timeControl: TC2 })).ok === true, 'the account is free at once');
+  assert.ok((await ask(r2, 'leave_queue', {})).ok);
+  for (const s of [r2, rg]) s.disconnect();
+}
+
 for (const socket of clients) socket.disconnect();
 server.close();
 httpServer.close();

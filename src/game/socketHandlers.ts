@@ -2,7 +2,7 @@ import type { Server, Socket } from 'socket.io';
 import { prisma } from '../lib/prisma.js';
 import { verifyToken } from '../lib/jwt.js';
 import { clientIpOf, resolveTrustedHops } from '../lib/clientIp.js';
-import { accountSeatsFor } from './accountSeats.js';
+import { ALREADY_IN_A_QUEUE, accountSeatsFor } from './accountSeats.js';
 import { ChallengeManager } from './challenges.js';
 import { JOIN_LIMITER_SWEEP_MS, JOIN_REFUSED_MESSAGE, createJoinChallengeLimiter } from './joinChallengeLimiter.js';
 import { Matchmaker } from './matchmaking.js';
@@ -144,6 +144,7 @@ export function registerSocketHandlers(io: Server): void {
         ? 'searching'
         : null
   );
+  accountSeats.registerQueue('twoPlayer', (socketId) => matchmaker.isQueued(socketId));
 
   /** Creates a room for two already-paired entries (from the anonymous queue or a challenge code
    * alike) and pushes `match_found` to both — the one piece of logic join_queue's pairing and
@@ -246,6 +247,11 @@ export function registerSocketHandlers(io: Server): void {
       const busy = accountSeats.refusalFor(userId, socket.id);
       if (busy) {
         ack?.({ ok: false, error: busy.error });
+        return;
+      }
+      // One queue entry per socket across the families (command #70c, accountSeats.ts `queuedInAnotherFamily`).
+      if (accountSeats.queuedInAnotherFamily('twoPlayer', socket.id)) {
+        ack?.({ ok: false, error: ALREADY_IN_A_QUEUE });
         return;
       }
 

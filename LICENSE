@@ -1,0 +1,10 @@
+EM-Chess backend (chess-app-backend)
+Copyright (c) 2026 Emmanouil Kyriakis
+All rights reserved.
+
+No part of this software may be copied, modified, distributed or used
+without the prior written permission of the copyright holder.
+
+The backend bundles no GPL code (checked by scripts/check-licenses.mjs in CI:
+permissive licences only). The third-party packages it uses, and their own
+licences, are listed in THIRD_PARTY_NOTICES.md.

@@ -252,6 +252,20 @@ async function testWholeMatchSync() {
   check(inboxes.every(strictlyIncreasing), 'on every connection `seq` grows by exactly one per bug_state');
   const last = inboxes[0].states[inboxes[0].states.length - 1];
   check(inboxes.every((b) => b.gameOvers[0].state === last.state) && inboxes.every((b) => b.states[b.states.length - 1].state === last.state), 'the final snapshot and the game over agree on every connection');
+  // Command #71e: the bots play at a human-like pace. On the SERVER's own clock (serverNowMs of each commit, so network delay cannot blur it), every bot move or drop comes at least the
+  // 1 s floor after the previous commit on its board (its turn cannot have started earlier). At 3 | 2 a bot's pause is ~3.2 .. 4.8 s with a full clock; 1000 ms is the floor of every control.
+  const botSeats = new Set(matches[0].seats.filter((s) => s.kind === 'bot').map((s) => s.seat));
+  const lastOnBoard = { A: matches[0].serverNowMs, B: matches[0].serverNowMs };
+  const botGaps = [];
+  for (const st of inboxes[0].states) {
+    for (const e of st.events) {
+      if (e.kind !== 'move' && e.kind !== 'drop') continue;
+      if (botSeats.has(e.seat)) botGaps.push(st.serverNowMs - lastOnBoard[e.board]);
+      lastOnBoard[e.board] = st.serverNowMs;
+    }
+  }
+  checkConditional(botGaps.length >= 3, `the bots played ${botGaps.length} actions (shortest gap after their board's previous commit: ${Math.min(...botGaps)} ms)`);
+  check(botGaps.every((gap) => gap >= 1000), 'no bot move or drop came sooner than 1000 ms after the previous commit on its board (the pacing floor; was 200 / 450 ms)');
   const parsed = deserializeMatch(last.state);
   check(parsed.ok && parsed.match.result !== null && serializeMatch(parsed.match) === last.state, 'the final snapshot reads back through the engine and carries the result');
   check(inboxes[2].chats.length === 0 && inboxes[2].quicks.length === 0, 'the spectator received no chat line and no quick message');

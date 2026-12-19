@@ -1,6 +1,7 @@
 {
   "name": "chess-app-backend",
   "version": "1.0.0",
+  "license": "UNLICENSED",
   "private": true,
   "type": "module",
   "scripts": {
@@ -77,6 +78,10 @@
     "spell-opponent": "tsx scripts/spell-opponent.mjs",
     "test:securityAudit": "node scripts/test-security-audit.mjs",
     "check:workflows": "node scripts/check-workflows.mjs",
+    "check:licenses": "node scripts/check-licenses.mjs",
+    "notices": "node scripts/check-licenses.mjs --notices",
+    "test:licenses": "node scripts/test-licenses.mjs",
+    "test:ciEconomy": "node scripts/test-ci-economy.mjs",
     "check:cleanInstall": "node scripts/check-clean-install.mjs",
     "postinstall": "node scripts/prisma-generate.mjs",
     "prepare": "node scripts/install-hooks.mjs"

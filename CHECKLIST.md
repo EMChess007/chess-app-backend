@@ -73,6 +73,15 @@ was called "done" — don't repeat that on anything else.
   with an install script gets a reviewed entry (`npm install-scripts approve <pkg>` or `deny`), and `npm ci` must print no "install scripts not yet covered" warning.
 - A secret that ever reached git is rotated by the owner, not "removed": the history is scanned (gitleaks) and a finding is reported by file and rule, never by value.
 
+## K13. Licences (command #71; the app's CHECKLIST.md K13 has the full rule)
+- The backend is "All rights reserved" (`LICENSE`, Copyright (c) 2026 Emmanouil Kyriakis) and takes NO GPL code: `npm run check:licenses` (CI) allows MIT, MIT-0, ISC,
+  BSD-2/3, Apache-2.0, 0BSD, CC0-1.0, Unlicense, Python-2.0, BlueOak-1.0.0 only. A lock entry without a licence field is decided in `scripts/check-licenses.mjs`
+  from the package's own files. After a dependency change: `npm run notices` (THIRD_PARTY_NOTICES.md; `npm run test:licenses` fails until you do).
+
+## K14. CI economy (command #71; the app's CHECKLIST.md K14 has the full rule)
+- A branch runs CI only through its PR (push runs only on main); every push / PR workflow cancels its previous run; no schedule except the weekly security-audit;
+  the nightly fuzz is `workflow_dispatch` only, when the user asks. Never rerun a job. `npm run test:ciEconomy` pins it.
+
 ## Command #35 (the app's CHECKLIST.md section 22): friend rooms and time controls on the server
 - `src/game/friendRooms.ts` is the ONE friend-room manager and limiter. `BughouseFriendRooms` (maxMembers 2, a pair queue, `bug_room_*`) and the 4-seat instance made in `fourPlayerHandlers.ts` (maxMembers 4, `four_room_*`, bots fill every empty seat) differ only in what is injected; a rule is fixed once for both. `test:bughouseFriendRooms` (110 checks, unchanged by the generalisation) and `test:fourFriendRooms` (the manager with four members, then the `four_room_*` events over real sockets for 4 Player Chess, Giveaway and Chaturaji) are both in CI; the mutation set is `scripts/mutation/configs/friend-rooms-generic.config.cjs` in the app repo.
 - Every time control of the app's list is accepted by every server (`test:timeControlsSockets`: its own server on a free port, 21 controls for 2-player Quick Match and Challenge, 3 x 21 for the 4-seat variants, 21 for Crazy Bughouse). "No time limit" is `initialSeconds 0` / `initialMs 0` with no increment and no clock timer; Daily is 1-14 whole days; a clock above 14 days is refused. A Daily 2-player game has no abandonment forfeit and lives in memory: a restart ends it (persistence is not built).

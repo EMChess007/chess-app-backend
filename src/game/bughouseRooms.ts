@@ -43,6 +43,7 @@ import {
   firstLegalAction,
   normalizeBugChatText,
   partnerOf,
+  remainingAt,
   runningClocks,
   seatAt,
   serializeMatch,
@@ -396,7 +397,10 @@ export class BughouseRoomManager {
       if (pending) this.timers.clearTimer(pending.handle);
       room.botTimers[board] = null;
       if (due === null) continue;
-      const handle = this.timers.setTimer(() => this.playBotTurn(room, board, due), bugBotThinkMs(room.timeControl.initialMs));
+      // Human-like pace (command #71e): from the control and the bot's OWN clock as its turn starts, seeded by the match's sequence number and the seat (bughouseConfig.ts).
+      const remainingMs = remainingAt(room.match.clocks[due], Math.max(this.timers.now(), room.match.nowMs));
+      const thinkMs = bugBotThinkMs(room.timeControl, remainingMs, room.match.seq * 4 + due);
+      const handle = this.timers.setTimer(() => this.playBotTurn(room, board, due), thinkMs);
       room.botTimers[board] = { handle, seat: due };
     }
   }

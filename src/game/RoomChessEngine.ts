@@ -30,6 +30,8 @@ import {
   type KmMove,
   type KmPosition,
 } from './knightmate.js';
+import { CAPABLANCA_START_FEN, CapablancaGame } from './capablancaRoom.js';
+import type { CapablancaResult } from './capablanca/index.js';
 import { HORDE_FIRST_RANK_DOUBLE_STEP_ALLOWS_EN_PASSANT, getHordeWinnerFromFen, hordeFirstRankDoubleStep } from './horde.js';
 import { castlingRookOrigin, getJumpAugmentedCaptures } from './spellChess.js';
 import {
@@ -135,8 +137,8 @@ export type GameStatus = 'playing' | 'checkmate' | 'stalemate' | 'draw' | 'check
 export interface AppliedMove {
   from: string;
   to: string;
-  /** 'k' only ever appears in Giveaway (Antichess), where a pawn may promote to a king. */
-  promotion?: 'n' | 'b' | 'r' | 'q' | 'k' | 'm';
+  /** 'k' only ever appears in Giveaway (Antichess), where a pawn may promote to a king; 'm' only in Knightmate; 'a' / 'c' only in Capablanca. */
+  promotion?: 'n' | 'b' | 'r' | 'q' | 'k' | 'm' | 'a' | 'c';
   /** Duck Chess only — the square the duck was placed on as the second half of this turn. Absent for every other
    * mode, and for the move that captures a king (the game ends with no placement). */
   duck?: string;
@@ -280,6 +282,14 @@ export interface RoomChessEngineOptions {
    */
   knightmate?: boolean;
   /**
+   * Capablanca (10 x 8) and Capablanca Random -- a self-contained engine like Knightmate: capablancaRoom.ts (over the GENERATED ./capablanca/ engine) answers
+   * turn, move, status and FEN, and chess.js is never loaded with the position (it is 8 x 8 only). `capablancaRandom` only changes how the FEN writes CRC
+   * castling rights; the start position is the `fen` passed in (the room's server-chosen CRC setup). Results incl. repetition: getCapablancaResult().
+   * Not combinable with any other variant.
+   */
+  capablanca?: boolean;
+  capablancaRandom?: boolean;
+  /**
    * Crazyhouse only -- the server-side twin of the mobile app's identical ChessEngine option (see src/logic/crazyhouse.ts there,
    * mirrored in ./crazyhouse.ts). chess.js stays authoritative for every ordinary move; this adds drop() and keeps the reserve
    * and the promoted-piece set (`crazyhouseState`, passed in because it is NOT part of the FEN, like duckSquare) up to date on
@@ -312,6 +322,8 @@ export class RoomChessEngine {
   /** Knightmate only: the position (the source of truth in that mode) and its legal-move cache. */
   private kmPosition: KmPosition;
   private kmLegalCache: KmMove[] | null = null;
+  /** Capablanca / CRC only: the game (the source of truth in that mode); null in every other mode. */
+  private capa: CapablancaGame | null;
   private crazyhouse: boolean;
   private crazyhouseState: CrazyhouseState;
   private frozenSquares: string[];
@@ -338,19 +350,25 @@ export class RoomChessEngine {
     this.freezeEscapeActive = options?.spellChess ? (options.freezeEscapeActive ?? false) : false;
     this.knightmate = options?.knightmate ?? false;
     this.kmPosition = kmParseFen(this.knightmate ? (fen ?? KNIGHTMATE_START_FEN) : KNIGHTMATE_START_FEN);
-    // Knightmate never loads chess.js with its position (a royal knight / commoner is not a chess.js piece): it keeps a default board.
-    this.chess = fen && !this.knightmate ? (this.giveaway ? loadGiveawayFen(fen) : new Chess(fen, { skipValidation: this.atomic || this.duckChess || this.spellChess || this.horde || this.torpedo })) : new Chess();
+    const capablanca = (options?.capablanca ?? false) || (options?.capablancaRandom ?? false);
+    this.capa = capablanca ? new CapablancaGame(fen ?? CAPABLANCA_START_FEN, options?.capablancaRandom ?? false) : null;
+    // Knightmate and Capablanca never load chess.js with their position (a royal knight / commoner / 10 x 8 board is not chess.js's): they keep a default board.
+    this.chess = fen && !this.knightmate && !capablanca ? (this.giveaway ? loadGiveawayFen(fen) : new Chess(fen, { skipValidation: this.atomic || this.duckChess || this.spellChess || this.horde || this.torpedo })) : new Chess();
     this.atomicCurrentFen = fen ?? START_FEN;
     this.chess960 = options?.chess960 ?? false;
-    this.files = getChess960BackRankFiles(this.knightmate ? START_FEN : (options?.initialFen ?? fen ?? START_FEN));
+    this.files = getChess960BackRankFiles(this.knightmate || capablanca ? START_FEN : (options?.initialFen ?? fen ?? START_FEN));
   }
 
   getTurn(): PieceColor {
+    if (this.capa) return this.capa.turn();
     if (this.knightmate) return this.kmPosition.turn;
     return this.chess.turn();
   }
 
-  move(from: string, to: string, promotion?: 'n' | 'b' | 'r' | 'q' | 'm'): AppliedMove | null {
+  move(from: string, to: string, promotion?: 'n' | 'b' | 'r' | 'q' | 'm' | 'a' | 'c'): AppliedMove | null {
+    if (this.capa) return this.capa.move(from, to, promotion);
+    // 'a' / 'c' (Archbishop / Chancellor) exist only in Capablanca, handled above; no other engine knows them.
+    if (promotion === 'a' || promotion === 'c') return null;
     if (this.knightmate) return this.moveKnightmate(from, to, promotion);
     if (this.atomic) return this.moveAtomic(from, to, promotion);
     // 'm' (the Knightmate commoner) was dealt with above; every other mode's promotion is one of n / b / r / q.
@@ -395,6 +413,12 @@ export class RoomChessEngine {
   }
 
   getStatus(): GameStatus {
+    if (this.capa) {
+      const result = this.capa.result();
+      if (result.kind === 'checkmate' || result.kind === 'stalemate') return result.kind;
+      if (result.kind !== 'ongoing') return 'draw';
+      return this.capa.inCheck() ? 'check' : 'playing';
+    }
     if (this.knightmate) return kmStatus(this.kmPosition, this.getKmLegal());
     if (this.atomic) return getAtomicStatus(this.getAtomicPosition(), this.getAtomicLegal());
     if (this.crazyhouse) {
@@ -433,6 +457,7 @@ export class RoomChessEngine {
   }
 
   isGameOver(): boolean {
+    if (this.capa) return this.capa.result().kind !== 'ongoing';
     if (this.knightmate) {
       const status = this.getStatus();
       return status === 'checkmate' || status === 'stalemate' || status === 'draw';
@@ -464,6 +489,7 @@ export class RoomChessEngine {
   }
 
   getFen(): string {
+    if (this.capa) return this.capa.fen();
     if (this.knightmate) return kmFen(this.kmPosition);
     if (this.atomic) return this.atomicCurrentFen;
     // forceEnpassantSquare: see the mobile app's identical ChessEngine.getFen() for the full
@@ -579,6 +605,11 @@ export class RoomChessEngine {
     }
     const piece = this.chess.get(square as ChessJsSquare);
     return piece ? { type: piece.type, color: piece.color } : null;
+  }
+
+  /** Capablanca / CRC only: the exact result (which draw rule, incl. threefold repetition over the whole game); null in every other mode. */
+  getCapablancaResult(): CapablancaResult | null {
+    return this.capa ? this.capa.result() : null;
   }
 
   // --- Knightmate (see knightmate.ts) ------------------------------------

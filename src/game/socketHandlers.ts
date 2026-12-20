@@ -82,12 +82,14 @@ interface PairableEntry {
   isRacingKings: boolean;
   isTorpedo: boolean;
   isKnightmate: boolean;
+  isCapablanca: boolean;
+  isCapablancaRandom: boolean;
   isCrazyhouse: boolean;
   /** From Position (command #53): a challenge's validated start position. Never set on a queue entry. */
   initialFen?: string;
 }
 
-const VARIANT_FLAG_KEYS = ['isChess960', 'isKingOfTheHill', 'isThreeCheck', 'isSetupChess', 'isFogOfWar', 'isGiveaway', 'isAtomic', 'isDuckChess', 'isSpellChess', 'isHorde', 'isRacingKings', 'isTorpedo', 'isKnightmate', 'isCrazyhouse'] as const;
+const VARIANT_FLAG_KEYS = ['isChess960', 'isKingOfTheHill', 'isThreeCheck', 'isSetupChess', 'isFogOfWar', 'isGiveaway', 'isAtomic', 'isDuckChess', 'isSpellChess', 'isHorde', 'isRacingKings', 'isTorpedo', 'isKnightmate', 'isCapablanca', 'isCapablancaRandom', 'isCrazyhouse'] as const;
 
 const FROM_POSITION_CHALLENGE_ONLY = 'From Position games are only available through a direct challenge.';
 
@@ -103,11 +105,11 @@ function fromPositionChallenge(payload: CreateChallengePayload): { ok: true; fen
 /** Giveaway, Atomic, Duck Chess, Spell Chess, Horde and Crazyhouse cannot be combined with any other variant (see game/giveaway.ts,
  * atomic.ts, duckChess.ts, spellChess.ts, horde.ts, crazyhouse.ts) — a client that sends one of them together with another flag is
  * misbehaving, so reject it instead of silently picking one. */
-function conflictingVariantError(flags: { isChess960?: unknown; isKingOfTheHill?: unknown; isThreeCheck?: unknown; isSetupChess?: unknown; isFogOfWar?: unknown; isGiveaway?: unknown; isAtomic?: unknown; isDuckChess?: unknown; isSpellChess?: unknown; isHorde?: unknown; isRacingKings?: unknown; isTorpedo?: unknown; isKnightmate?: unknown; isCrazyhouse?: unknown }): string | null {
-  const all = [flags.isChess960, flags.isKingOfTheHill, flags.isThreeCheck, flags.isSetupChess, flags.isFogOfWar, flags.isGiveaway, flags.isAtomic, flags.isDuckChess, flags.isSpellChess, flags.isHorde, flags.isRacingKings, flags.isTorpedo, flags.isKnightmate, flags.isCrazyhouse];
-  if (!flags.isGiveaway && !flags.isAtomic && !flags.isDuckChess && !flags.isSpellChess && !flags.isHorde && !flags.isRacingKings && !flags.isTorpedo && !flags.isKnightmate && !flags.isCrazyhouse) return null;
+function conflictingVariantError(flags: { isChess960?: unknown; isKingOfTheHill?: unknown; isThreeCheck?: unknown; isSetupChess?: unknown; isFogOfWar?: unknown; isGiveaway?: unknown; isAtomic?: unknown; isDuckChess?: unknown; isSpellChess?: unknown; isHorde?: unknown; isRacingKings?: unknown; isTorpedo?: unknown; isKnightmate?: unknown; isCapablanca?: unknown; isCapablancaRandom?: unknown; isCrazyhouse?: unknown }): string | null {
+  const all = [flags.isChess960, flags.isKingOfTheHill, flags.isThreeCheck, flags.isSetupChess, flags.isFogOfWar, flags.isGiveaway, flags.isAtomic, flags.isDuckChess, flags.isSpellChess, flags.isHorde, flags.isRacingKings, flags.isTorpedo, flags.isKnightmate, flags.isCapablanca, flags.isCapablancaRandom, flags.isCrazyhouse];
+  if (!flags.isGiveaway && !flags.isAtomic && !flags.isDuckChess && !flags.isSpellChess && !flags.isHorde && !flags.isRacingKings && !flags.isTorpedo && !flags.isKnightmate && !flags.isCapablanca && !flags.isCapablancaRandom && !flags.isCrazyhouse) return null;
   if (all.filter(Boolean).length < 2) return null;
-  return `${flags.isGiveaway ? 'Giveaway' : flags.isAtomic ? 'Atomic' : flags.isDuckChess ? 'Duck Chess' : flags.isSpellChess ? 'Spell Chess' : flags.isHorde ? 'Horde' : flags.isRacingKings ? 'Racing Kings' : flags.isTorpedo ? 'Torpedo' : flags.isKnightmate ? 'Knightmate' : 'Crazyhouse'} cannot be combined with another variant.`;
+  return `${flags.isGiveaway ? 'Giveaway' : flags.isAtomic ? 'Atomic' : flags.isDuckChess ? 'Duck Chess' : flags.isSpellChess ? 'Spell Chess' : flags.isHorde ? 'Horde' : flags.isRacingKings ? 'Racing Kings' : flags.isTorpedo ? 'Torpedo' : flags.isKnightmate ? 'Knightmate' : flags.isCapablanca ? 'Capablanca' : flags.isCapablancaRandom ? 'Capablanca Random' : 'Crazyhouse'} cannot be combined with another variant.`;
 }
 
 function isValidSetupChessPieces(value: unknown): value is SetupChessPieceWire[] {
@@ -176,6 +178,8 @@ export function registerSocketHandlers(io: Server): void {
       racingKings: a.isRacingKings,
       torpedo: a.isTorpedo,
       knightmate: a.isKnightmate,
+      capablanca: a.isCapablanca,
+      capablancaRandom: a.isCapablancaRandom,
       crazyhouse: a.isCrazyhouse,
     });
 
@@ -196,6 +200,8 @@ export function registerSocketHandlers(io: Server): void {
       isRacingKings: a.isRacingKings,
       isTorpedo: a.isTorpedo,
       isKnightmate: a.isKnightmate,
+      isCapablanca: a.isCapablanca,
+      isCapablancaRandom: a.isCapablancaRandom,
       isCrazyhouse: a.isCrazyhouse,
       whiteMs: created.whiteMs,
       blackMs: created.blackMs,
@@ -273,6 +279,8 @@ export function registerSocketHandlers(io: Server): void {
         isRacingKings: Boolean(payload.isRacingKings),
         isTorpedo: Boolean(payload.isTorpedo),
         isKnightmate: Boolean(payload.isKnightmate),
+        isCapablanca: Boolean(payload.isCapablanca),
+        isCapablancaRandom: Boolean(payload.isCapablancaRandom),
         isCrazyhouse: Boolean(payload.isCrazyhouse),
         rating: typeof payload.rating === 'number' ? payload.rating : undefined,
         queuedAt: Date.now(),
@@ -334,6 +342,8 @@ export function registerSocketHandlers(io: Server): void {
         isRacingKings: Boolean(payload.isRacingKings),
         isTorpedo: Boolean(payload.isTorpedo),
         isKnightmate: Boolean(payload.isKnightmate),
+        isCapablanca: Boolean(payload.isCapablanca),
+        isCapablancaRandom: Boolean(payload.isCapablancaRandom),
         isCrazyhouse: Boolean(payload.isCrazyhouse),
       });
       ack?.({ ok: true, code: challenge.code });
@@ -398,6 +408,8 @@ export function registerSocketHandlers(io: Server): void {
         isRacingKings: challenge.isRacingKings,
         isTorpedo: challenge.isTorpedo,
         isKnightmate: challenge.isKnightmate,
+        isCapablanca: challenge.isCapablanca,
+        isCapablancaRandom: challenge.isCapablancaRandom,
         isCrazyhouse: challenge.isCrazyhouse,
         initialFen: challenge.initialFen,
       };
@@ -421,6 +433,8 @@ export function registerSocketHandlers(io: Server): void {
         isRacingKings: challenge.isRacingKings,
         isTorpedo: challenge.isTorpedo,
         isKnightmate: challenge.isKnightmate,
+        isCapablanca: challenge.isCapablanca,
+        isCapablancaRandom: challenge.isCapablancaRandom,
         isCrazyhouse: challenge.isCrazyhouse,
       };
       // Same "no room until both blind armies are in" branch as join_queue above.

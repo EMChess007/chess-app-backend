@@ -42,7 +42,7 @@
  *   FOUR_GRACE_MS=1500 npm run dev             (in one terminal, from backend/; the override shortens the 4 Player bot-takeover grace from 45 s so the
  *                                               fuzz can watch takeovers - it is ignored when NODE_ENV=production. Without it the 4 Player section
  *                                               still runs, but brings a dropped player back inside the grace instead of waiting for the takeover.)
- *   npx tsx scripts/nightly-fuzz-online.mjs [fogGames] [maxPlies] [giveawayGames] [atomicGames] [duckGames] [fourPlayerGames] [fourPlayerGiveawayGames] [hordeGames] [crazyhouseGames] [repetitionGamesPerMode] [chaturajiGames] [bughouseGames] [racingKingsGames] [torpedoGames] [knightmateGames]
+ *   npx tsx scripts/nightly-fuzz-online.mjs [fogGames] [maxPlies] [giveawayGames] [atomicGames] [duckGames] [fourPlayerGames] [fourPlayerGiveawayGames] [hordeGames] [crazyhouseGames] [repetitionGamesPerMode] [chaturajiGames] [bughouseGames] [racingKingsGames] [torpedoGames] [knightmateGames] [capablancaGames]
  * (the others default to the same count as fogGames; fourPlayerGiveawayGames, chaturajiGames and bughouseGames default to fourPlayerGames. The Bughouse section is described in
  * nightly-fuzz-bughouse.mjs and uses the same FOUR_GRACE_MS above.) BACKEND_URL env var overrides the
  * default http://localhost:3000.
@@ -67,6 +67,11 @@ import { RACING_KINGS_START_FEN, getRacingKingsMoves, getRacingKingsOutcome } fr
 import { TORPEDO_START_FEN, getTorpedoMoves } from '../../src/logic/torpedo.ts';
 import { KNIGHTMATE_START_FEN } from '../../src/logic/knightmate.ts';
 import { getKnightmateMoves } from '../../src/logic/knightmateGame.ts';
+import { applyMove as capaApply, legalMoves as capaLegal } from '../../src/logic/capablanca/engine.ts';
+import { capablancaFen as capaFen, parseCapablancaFen as capaParse } from '../../src/logic/capablanca/fen.ts';
+import { moveToSan as capaSan } from '../../src/logic/capablanca/san.ts';
+import { capablancaGameResult as capaResult } from '../../src/logic/capablanca/result.ts';
+import { isCrcStartFen } from '../../src/logic/capablanca/crc.ts';
 import { playBughouseGame } from './nightly-fuzz-bughouse.mjs';
 import { getCrazyhouseMoves, initialCrazyhouseState, RESERVE_PIECE_TYPES } from '../../src/logic/crazyhouse.ts';
 
@@ -92,6 +97,8 @@ const RACING_KINGS_GAMES = Number(process.argv[14] ?? GAMES);
 const TORPEDO_GAMES = Number(process.argv[15] ?? GAMES);
 // Knightmate over two real sockets (playKnightmateGame). Last on the command line again.
 const KNIGHTMATE_GAMES = Number(process.argv[16] ?? GAMES);
+// Capablanca and Capablanca Random over two real sockets, alternating (playCapablancaGame). Last on the command line again.
+const CAPABLANCA_GAMES = Number(process.argv[17] ?? GAMES);
 
 function connect(name) {
   return new Promise((resolve, reject) => {
@@ -1358,6 +1365,127 @@ async function playKnightmateGame(gameIndex) {
 }
 
 /**
+ * One real Capablanca (even games) or Capablanca Random (odd games) game through the server: two socket clients, every move chosen from the mobile app's own
+ * Capablanca engine (castling sent king -> rook square in CRC, king -> destination in classic; promotions to every piece, A and C included) and MUST be accepted
+ * with exactly the FEN and SAN the app computes; a fraction of turns first submit a move the app does not offer, which the server MUST refuse. A CRC game must
+ * start from a CRC position that both players received identically. Every game_over must match the app's capablancaGameResult over the whole history.
+ */
+async function playCapablancaGame(gameIndex) {
+  const random = gameIndex % 2 === 1;
+  const variant = random ? 'caparandom' : 'capablanca';
+  const flags = random ? { isCapablancaRandom: true } : { isCapablanca: true };
+  const alice = await connect(`CAlice${gameIndex}`);
+  const bob = await connect(`CBob${gameIndex}`);
+  const timeControl = { initialSeconds: 300, incrementSeconds: 0 };
+  const [matchA, matchB] = await Promise.all([
+    (async () => {
+      const matchFound = waitFor(alice, 'match_found'); // BEFORE the emit — see waitFor's doc comment
+      matchFound.catch(() => {});
+      await emitAck(alice, 'join_queue', { timeControl, ...flags });
+      return matchFound;
+    })(),
+    (async () => {
+      await new Promise((r) => setTimeout(r, 80));
+      const matchFound = waitFor(bob, 'match_found'); // BEFORE the emit
+      matchFound.catch(() => {});
+      await emitAck(bob, 'join_queue', { timeControl, ...flags });
+      return matchFound;
+    })(),
+  ]);
+
+  const roomId = matchA.roomId;
+  const players = { w: matchA.color === 'w' ? alice : bob, b: matchA.color === 'b' ? alice : bob };
+  const issues = [];
+  const stats = { plies: 0, illegalProbes: 0, finished: 0, promotions: 0, archChancellorPromotions: 0, castles: 0 };
+  let gameOverPayload = null;
+  const onOver = (p) => (gameOverPayload = p);
+  alice.once('game_over', onOver);
+  bob.once('game_over', onOver);
+  if ((random ? matchA.isCapablancaRandom : matchA.isCapablanca) !== true) issues.push({ kind: `match-found-missing-flag-${variant}`, game: gameIndex });
+  if (matchA.fen !== matchB.fen) issues.push({ kind: 'players-got-different-start-positions', game: gameIndex, a: matchA.fen, b: matchB.fen });
+  if (random && !isCrcStartFen(matchA.fen)) issues.push({ kind: 'crc-start-is-not-a-crc-position', game: gameIndex, fen: matchA.fen });
+
+  let pos = capaParse(matchA.fen);
+  const history = [pos];
+  const squares = [];
+  for (const f of 'abcdefghij') for (let r = 1; r <= 8; r++) squares.push(`${f}${r}`);
+
+  for (; stats.plies < MAX_PLIES * 2; stats.plies++) {
+    if (gameOverPayload) break;
+    const turn = pos.turn;
+    const mover = players[turn];
+    const legal = capaLegal(pos);
+    if (legal.length === 0) break;
+
+    if (Math.random() < 0.25) {
+      const offered = new Set(legal.flatMap((m) => [`${m.from}${m.to}`, ...(m.rookFrom ? [`${m.from}${m.rookFrom}`] : [])]));
+      const from = squares[randInt(80)];
+      const to = squares[randInt(80)];
+      if (from !== to && !offered.has(`${from}${to}`)) {
+        stats.illegalProbes++;
+        const refusal = await emitAck(mover, 'make_move', { roomId, from, to, promotion: 'q' });
+        if (refusal.ok) {
+          issues.push({ kind: 'server-ACCEPTED-illegal-capablanca-move', game: gameIndex, ply: stats.plies, fen: capaFen(pos, variant), move: { from, to } });
+          break;
+        }
+      }
+    }
+
+    const promotions = legal.filter((m) => m.promotion);
+    const pick = promotions.length > 0 && Math.random() < 0.7 ? promotions[randInt(promotions.length)] : legal[randInt(legal.length)];
+    if (pick.promotion) {
+      stats.promotions++;
+      if (pick.promotion === 'a' || pick.promotion === 'c') stats.archChancellorPromotions++;
+    }
+    if (pick.rookFrom !== undefined) stats.castles++;
+    const san = capaSan(pos, pick);
+    const after = capaApply(pos, pick);
+    const afterFen = capaFen(after, variant);
+    const to = random && pick.rookFrom !== undefined ? pick.rookFrom : pick.to;
+    const opponent = players[turn === 'w' ? 'b' : 'w'];
+    const opponentMove = waitFor(opponent, 'opponent_move', 5000).catch(() => null);
+    const ack = await emitAck(mover, 'make_move', { roomId, from: pick.from, to, ...(pick.promotion ? { promotion: pick.promotion } : {}) });
+    if (!ack.ok) {
+      issues.push({ kind: 'server-rejected-legal-capablanca-move', game: gameIndex, ply: stats.plies, fen: capaFen(pos, variant), pick: pick.uci, error: ack.error });
+      break;
+    }
+    if (ack.fen !== afterFen || ack.san !== san) {
+      issues.push({ kind: 'capablanca-move-differs-from-mobile', game: gameIndex, ply: stats.plies, pick: pick.uci, server: [ack.fen, ack.san], mobile: [afterFen, san] });
+      break;
+    }
+    const pushed = await opponentMove;
+    if (pushed && pushed.fen !== ack.fen) {
+      issues.push({ kind: 'opponent-state-differs-from-mover-ack', game: gameIndex, ply: stats.plies, ack: ack.fen, pushed: pushed.fen });
+      break;
+    }
+    pos = after;
+    history.push(pos);
+
+    const result = capaResult(history);
+    if (result.kind !== 'ongoing') {
+      const expected =
+        result.kind === 'checkmate' ? { reason: 'checkmate', winner: result.winner } : { reason: result.kind === 'stalemate' ? 'stalemate' : result.kind === 'threefold' ? 'repetition' : 'draw', winner: null };
+      stats.finished++;
+      await new Promise((r) => setTimeout(r, 150));
+      if (!gameOverPayload || gameOverPayload.reason !== expected.reason || gameOverPayload.winner !== expected.winner) {
+        issues.push({ kind: 'game-over-disagrees-with-mobile', game: gameIndex, ply: stats.plies, result, got: gameOverPayload });
+      }
+      break;
+    }
+    if (gameOverPayload && !['timeout', 'abandonment'].includes(gameOverPayload.reason)) {
+      issues.push({ kind: 'unexpected-game-over', game: gameIndex, ply: stats.plies, got: gameOverPayload });
+      break;
+    }
+  }
+
+  const overA = waitFor(alice, 'game_over', 1000).catch(() => null);
+  alice.disconnect();
+  bob.disconnect();
+  await overA;
+  return { stats, issues };
+}
+
+/**
  * One real Horde game through the server: two socket clients, every move chosen from the mobile app's own getHordeMoves
  * (including the rank-1 double step) and MUST be accepted with exactly the position the mobile engine computes; a fraction of
  * turns first submit a move the mobile engine does not offer, which the server MUST refuse. Every game_over must match the
@@ -1925,6 +2053,26 @@ async function main() {
   }
   allIssues.push(...kmStats.issues.map((i) => ({ ...i, variant: 'knightmate' })));
 
+  // --- Capablanca / Capablanca Random (alternating) ---
+  const capaStats = { games: 0, plies: 0, probes: 0, finished: 0, promotions: 0, archChancellorPromotions: 0, castles: 0, issues: [] };
+  for (let g = 0; g < CAPABLANCA_GAMES; g++) {
+    try {
+      const { stats, issues } = await playCapablancaGame(g);
+      capaStats.games++;
+      capaStats.plies += stats.plies;
+      capaStats.probes += stats.illegalProbes;
+      capaStats.finished += stats.finished;
+      capaStats.promotions += stats.promotions;
+      capaStats.archChancellorPromotions += stats.archChancellorPromotions;
+      capaStats.castles += stats.castles;
+      capaStats.issues.push(...issues);
+      if ((g + 1) % 10 === 0) console.log(`  ...${g + 1}/${CAPABLANCA_GAMES} Capablanca games played`);
+    } catch (err) {
+      capaStats.issues.push({ kind: 'exception', game: g, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  allIssues.push(...capaStats.issues.map((i) => ({ ...i, variant: 'capablanca' })));
+
   // --- Crazyhouse ---
   const czStats = { games: 0, plies: 0, probes: 0, drops: 0, finished: 0, issues: [] };
   for (let g = 0; g < CRAZYHOUSE_GAMES; g++) {
@@ -1977,6 +2125,7 @@ async function main() {
   console.log(`Racing Kings: ${rkStats.games}/${RACING_KINGS_GAMES} games, ${rkStats.plies} plies, ${rkStats.probes} illegal moves correctly refused, ${rkStats.finished} games ended (${rkStats.goalWins} by a king reaching the 8th rank).`);
   console.log(`Torpedo: ${torpedoStats.games}/${TORPEDO_GAMES} games, ${torpedoStats.plies} plies (${torpedoStats.torpedoSteps} double steps outside the home rank, ${torpedoStats.enPassants} en passant captures), ${torpedoStats.probes} illegal moves correctly refused, ${torpedoStats.finished} games ended.`);
   console.log(`Knightmate: ${kmStats.games}/${KNIGHTMATE_GAMES} games, ${kmStats.plies} plies (${kmStats.promotions} promotions, ${kmStats.commonerPromotions} of them to a commoner; ${kmStats.castles} castlings), ${kmStats.probes} illegal moves (knight promotions included) correctly refused, ${kmStats.finished} games ended.`);
+  console.log(`Capablanca / CRC: ${capaStats.games}/${CAPABLANCA_GAMES} games, ${capaStats.plies} plies (${capaStats.promotions} promotions, ${capaStats.archChancellorPromotions} to A / C; ${capaStats.castles} castlings), ${capaStats.probes} illegal moves correctly refused, ${capaStats.finished} games ended.`);
   console.log(`Crazyhouse: ${czStats.games}/${CRAZYHOUSE_GAMES} games, ${czStats.plies} turns (${czStats.drops} drops), ${czStats.probes} illegal turns correctly refused, ${czStats.finished} games ended.`);
   console.log(`Repetition: ${repStats.games} games over ${REPETITION_MODES.length} modes (${REPETITION_GAMES} each), every one a draw by 'repetition' at exactly the predicted ply.`);
   console.log(`Unexpected issues: ${unexpected.length}`);
@@ -2003,6 +2152,7 @@ async function main() {
     `- Racing Kings: ${rkStats.games}/${RACING_KINGS_GAMES} games, ${rkStats.plies} plies, ${rkStats.probes} illegal moves (checking moves included) correctly refused by the server, ${rkStats.finished} games ended (${rkStats.goalWins} by a king reaching the 8th rank)`,
     `- Torpedo: ${torpedoStats.games}/${TORPEDO_GAMES} games, ${torpedoStats.plies} plies (${torpedoStats.torpedoSteps} double steps outside the home rank, ${torpedoStats.enPassants} en passant captures), ${torpedoStats.probes} illegal moves correctly refused by the server, ${torpedoStats.finished} games ended`,
     `- Knightmate: ${kmStats.games}/${KNIGHTMATE_GAMES} games, ${kmStats.plies} plies (${kmStats.promotions} promotions, ${kmStats.commonerPromotions} to a commoner; ${kmStats.castles} castlings), ${kmStats.probes} illegal moves (knight promotions included) correctly refused by the server, ${kmStats.finished} games ended`,
+    `- Capablanca / CRC: ${capaStats.games}/${CAPABLANCA_GAMES} games, ${capaStats.plies} plies (${capaStats.promotions} promotions, ${capaStats.archChancellorPromotions} to A / C; ${capaStats.castles} castlings), ${capaStats.probes} illegal moves correctly refused by the server, ${capaStats.finished} games ended`,
     `- Crazyhouse: ${czStats.games}/${CRAZYHOUSE_GAMES} games, ${czStats.plies} turns (${czStats.drops} drops), ${czStats.probes} illegal turns correctly refused by the server, ${czStats.finished} games ended`,
     `- Repetition: ${repStats.games} games over ${REPETITION_MODES.length} modes, each ended by 'repetition' at exactly the predicted ply on both sockets (Nf3 Nf6 Ng1 Ng8 shuffle)`,
     `- Unexpected issues: ${unexpected.length}`,

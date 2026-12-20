@@ -117,6 +117,8 @@ export class SetupChessPairingManager {
       racingKings: false, // ...nor Racing Kings
       torpedo: false, // ...nor Torpedo
       knightmate: false, // ...nor Knightmate
+      capablanca: false, // ...nor Capablanca
+      capablancaRandom: false, // ...nor Capablanca Random
       crazyhouse: false, // ...nor Crazyhouse
       initialFen: fen,
     });
@@ -137,6 +139,8 @@ export class SetupChessPairingManager {
       isRacingKings: false,
       isTorpedo: false,
       isKnightmate: false,
+      isCapablanca: false,
+      isCapablancaRandom: false,
       isCrazyhouse: false,
       fen: created.fen,
       whiteMs: created.whiteMs,

@@ -63,6 +63,10 @@ export interface JoinQueuePayload {
   isTorpedo?: boolean;
   /** Knightmate -- see knightmate.ts. Mutually exclusive with every other variant. */
   isKnightmate?: boolean;
+  /** Capablanca (10 x 8, Archbishop 'a' + Chancellor 'c') -- see capablancaRoom.ts and the generated capablanca/ engine. Mutually exclusive with every other variant. */
+  isCapablanca?: boolean;
+  /** Capablanca Random (CRC): Capablanca from one of 84000 mirrored start setups, chosen by the SERVER per game. Mutually exclusive with every other variant. */
+  isCapablancaRandom?: boolean;
   /** Crazyhouse -- see crazyhouse.ts. Mutually exclusive with every other variant. */
   isCrazyhouse?: boolean;
   /** The client's own display label for `timeControl` (e.g. "10 min", "3 | 2") — carried through
@@ -78,8 +82,9 @@ export interface MakeMovePayload {
   roomId: string;
   from: string;
   to: string;
-  /** 'k' is only ever legal in Giveaway (a pawn may promote to a king there); 'm' (the Commoner) only in Knightmate. */
-  promotion?: 'n' | 'b' | 'r' | 'q' | 'k' | 'm';
+  /** 'k' is only ever legal in Giveaway (a pawn may promote to a king there); 'm' (the Commoner) only in Knightmate; 'a' (Archbishop) and 'c' (Chancellor) only in
+   * Capablanca / Capablanca Random. In those two, `from` + `to` + promotion is the move's UCI text; castling is king from + king to (f1 -> i1) or king from + rook square. */
+  promotion?: 'n' | 'b' | 'r' | 'q' | 'k' | 'm' | 'a' | 'c';
   /** Duck Chess only — where the duck goes as the second half of the turn. Required with every move that does not
    * capture a king; the whole turn is refused if it is missing or not a legal placement. */
   duckTo?: string;
@@ -143,6 +148,8 @@ export interface MatchFoundPayload {
   isRacingKings: boolean;
   isTorpedo: boolean;
   isKnightmate: boolean;
+  isCapablanca: boolean;
+  isCapablancaRandom: boolean;
   isCrazyhouse: boolean;
   fen: string;
   whiteMs: number;
@@ -160,7 +167,7 @@ export interface OpponentMovePayload {
    * `visibleSquares`, just not what specifically happened. Always present outside Fog of War. */
   from?: string;
   to?: string;
-  promotion?: 'n' | 'b' | 'r' | 'q' | 'k' | 'm';
+  promotion?: 'n' | 'b' | 'r' | 'q' | 'k' | 'm' | 'a' | 'c';
   san?: string;
   /** Duck Chess only — the square the duck was just placed on (absent after a king capture) and where it stands now. */
   duck?: string;
@@ -219,6 +226,8 @@ export interface RejoinStatePayload {
   isRacingKings: boolean;
   isTorpedo: boolean;
   isKnightmate: boolean;
+  isCapablanca: boolean;
+  isCapablancaRandom: boolean;
   isCrazyhouse: boolean;
   /** Spell Chess only — charges/cooldowns/pending effects right now. */
   spellState?: SpellChessState;
@@ -292,6 +301,10 @@ export interface CreateChallengePayload {
   isRacingKings?: boolean;
   isTorpedo?: boolean;
   isKnightmate?: boolean;
+  /** Capablanca (10 x 8, Archbishop 'a' + Chancellor 'c') -- see capablancaRoom.ts and the generated capablanca/ engine. Mutually exclusive with every other variant. */
+  isCapablanca?: boolean;
+  /** Capablanca Random (CRC): Capablanca from one of 84000 mirrored start setups, chosen by the SERVER per game. Mutually exclusive with every other variant. */
+  isCapablancaRandom?: boolean;
   /** Crazyhouse -- see crazyhouse.ts. Mutually exclusive with every other variant. */
   isCrazyhouse?: boolean;
   timeControlLabel?: string;
@@ -343,6 +356,8 @@ export interface TournamentVariantWire {
   isRacingKings: boolean;
   isTorpedo: boolean;
   isKnightmate: boolean;
+  isCapablanca: boolean;
+  isCapablancaRandom: boolean;
   isCrazyhouse: boolean;
 }
 

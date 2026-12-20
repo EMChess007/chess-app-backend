@@ -162,11 +162,14 @@ export function generate({ sourceRoot = DEFAULT_SOURCE_ROOT } = {}) {
 
 /** First line of every generated file; also how a generated file OUTSIDE the owned directory (the wire file) is recognised as ours. */
 export const BANNER_FIRST_LINE = '// GENERATED FILE - DO NOT EDIT BY HAND.';
+/** A banner's second line that names a generator other than this one (`npm run sync:capablanca`, ...): that file belongs to it. */
+const OTHER_GENERATOR = /npm run sync:(?!fourplayer\b)/;
 
 /**
  * Every file the generator is responsible for on disk: all of the owned directory, plus any top-level `.ts` in the output root that
  * carries our banner (so de-listing a root-level mirrored file, like the wire file, makes its old copy "stale" instead of lingering
- * for ever). A top-level file WITHOUT the banner is hand-written backend code and is never touched.
+ * for ever). A top-level file WITHOUT the banner is hand-written backend code and is never touched; one whose banner names ANOTHER generator
+ * (sync-capablanca.mjs generates boardGeometry.ts / boardGestures.ts at the top level) belongs to that generator and is never touched either.
  */
 const ownedFilesOnDisk = (outRoot) => {
   const owned = [];
@@ -175,8 +178,9 @@ const ownedFilesOnDisk = (outRoot) => {
   if (fs.existsSync(outRoot)) {
     for (const entry of fs.readdirSync(outRoot, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.endsWith('.ts')) continue;
-      const firstLine = toLf(fs.readFileSync(path.join(outRoot, entry.name), 'utf8')).split('\n', 1)[0];
-      if (firstLine === BANNER_FIRST_LINE) owned.push(entry.name);
+      const [firstLine, secondLine = ''] = toLf(fs.readFileSync(path.join(outRoot, entry.name), 'utf8')).split('\n', 2);
+      // A root-level file ANOTHER generator wrote (its banner's second line names that generator, e.g. sync-capablanca.mjs's boardGeometry.ts) is not ours.
+      if (firstLine === BANNER_FIRST_LINE && !OTHER_GENERATOR.test(secondLine)) owned.push(entry.name);
     }
   }
   return owned;

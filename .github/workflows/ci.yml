@@ -141,6 +141,11 @@ jobs:
         working-directory: chess-app/backend
         run: npm run sync:bughouse -- --check
 
+      # The Capablanca / Capablanca Random engine (CAPABLANCA_SPEC.md, C5) is generated the same way, into src/game/capablanca/ (+ the board geometry it imports).
+      - name: Check the Capablanca engine mirror is in sync with the app source
+        working-directory: chess-app/backend
+        run: npm run sync:capablanca -- --check
+
       - name: Start dev server
         working-directory: chess-app/backend
         # FOUR_GRACE_MS shortens the 4 Player bot-takeover grace (45 s) so the real-socket 4 Player test below can watch a disconnect -> takeover ->
@@ -229,6 +234,10 @@ jobs:
       - name: Run Knightmate regression suite (server engine rules, no-drift check, parity with the mobile app, room promotion / notation / flag-fall rule)
         working-directory: chess-app/backend
         run: npm run test:knightmate
+
+      - name: Run Capablanca regression suite (generated engine parity with the app, online rooms on a real server, CRC start chosen by the server)
+        working-directory: chess-app/backend
+        run: npm run test:capablanca
 
       - name: Run From Position regression suite (server FEN validator parity with the app, room / rejoin / spectate / PGN keep the start FEN)
         working-directory: chess-app/backend

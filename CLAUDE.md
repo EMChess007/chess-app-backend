@@ -16,7 +16,8 @@ Prisma + PostgreSQL. Production = Render (server) + Neon (DB) + Sentry; sessions
 ## HARD RULES
 - Never connect to Neon / Render. `.env` is test-only, git-ignored, never committed, never printed. Local database only.
 - File edits ONLY with Edit / Write (no heredoc / sed / python / node -e writes).
-- `src/game/fourPlayer/*` and `src/game/bughouse/*` are GENERATED from the app source (`npm run sync:fourplayer` / `sync:bughouse`): never edit them here.
+- `src/game/fourPlayer/*`, `src/game/bughouse/*` and `src/game/capablanca/*` (+ `src/game/boardGeometry.ts`, `boardGestures.ts`) are GENERATED from the app source
+  (`npm run sync:fourplayer` / `sync:bughouse` / `sync:capablanca`): never edit them here. Capablanca rooms: `capablancaRoom.ts`, `npm run test:capablanca`.
 - The build must work with `NODE_ENV=production` (`tsc`, `prisma`, `@types/*` stay in `dependencies`; `npm run check:productionInstall`).
 - Test-only switches follow CHECKLIST.md section 7 (opt-in name, ignored in production, finite value, never in workflows or `.env.example`).
 - Every task finishes in < 1 hour; if it won't, do what fits, push cleanly, report what remains.

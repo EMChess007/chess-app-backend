@@ -1626,6 +1626,115 @@ async function testKnightmateOnline() {
   bob.disconnect();
 }
 
+async function testCapablancaOnline() {
+  console.log('\n=== Capablanca / Capablanca Random: own queues, conflicts, a challenge, a game to mate on the 10 x 8 board, the CRC start shared by players + spectator ===');
+  const timeControl = { initialSeconds: 300, incrementSeconds: 0 };
+  const CAPABLANCA_FEN = 'rnabqkbcnr/pppppppppp/10/10/10/10/PPPPPPPPPP/RNABQKBCNR w KQkq - 0 1';
+  const pair = async (nameA, nameB, flags) => {
+    const a = await connect(nameA);
+    const b = await connect(nameB);
+    const [ma, mb] = await Promise.all([
+      (async () => {
+        const found = waitFor(a, 'match_found'); // BEFORE the emit -- see waitFor's doc comment
+        found.catch(() => {});
+        await emitAck(a, 'join_queue', { timeControl, ...flags });
+        return found;
+      })(),
+      (async () => {
+        await new Promise((r) => setTimeout(r, 150));
+        const found = waitFor(b, 'match_found');
+        found.catch(() => {});
+        await emitAck(b, 'join_queue', { timeControl, ...flags });
+        return found;
+      })(),
+    ]);
+    return { a, b, ma, mb };
+  };
+
+  // Capablanca, Capablanca Random and classic are three different queues.
+  const capaSeeker = await connect('Capa1');
+  const crcSeeker = await connect('Crc1');
+  const classicSeeker = await connect('Clea8');
+  check((await emitAck(capaSeeker, 'join_queue', { timeControl, isCapablanca: true })).ok === true, 'Capa1 queues for Capablanca');
+  check((await emitAck(crcSeeker, 'join_queue', { timeControl, isCapablancaRandom: true })).ok === true, 'Crc1 queues for Capablanca Random');
+  check((await emitAck(classicSeeker, 'join_queue', { timeControl })).ok === true, 'Clea8 queues for a classic game');
+  let wronglyPaired = false;
+  for (const s of [capaSeeker, crcSeeker, classicSeeker]) s.once('match_found', () => (wronglyPaired = true));
+  await new Promise((r) => setTimeout(r, 600));
+  check(!wronglyPaired, 'Capablanca, Capablanca Random and classic seekers are never paired with each other');
+  for (const s of [capaSeeker, crcSeeker, classicSeeker]) {
+    await emitAck(s, 'leave_queue', {});
+    s.disconnect();
+  }
+
+  const confused = await connect('Confused8');
+  const conflict = await emitAck(confused, 'join_queue', { timeControl, isCapablanca: true, isCapablancaRandom: true });
+  check(conflict.ok === false && /cannot be combined/i.test(conflict.error), 'Capablanca + Capablanca Random is rejected on join_queue');
+  check((await emitAck(confused, 'join_queue', { timeControl, isCapablancaRandom: true, isChess960: true })).ok === false, 'Capablanca Random + Chess960 is rejected');
+  check((await emitAck(confused, 'create_challenge', { timeControl, isCapablanca: true, isKnightmate: true })).ok === false, '...and on create_challenge');
+  confused.disconnect();
+
+  // A challenge carries the variant to the joiner.
+  const host = await connect('Capahost');
+  const guest = await connect('Capaguest');
+  const created = await emitAck(host, 'create_challenge', { timeControl, isCapablanca: true });
+  check(created.ok === true, 'a Capablanca challenge is created');
+  const hostMatch = waitFor(host, 'match_found');
+  hostMatch.catch(() => {});
+  const guestMatch = waitFor(guest, 'match_found');
+  guestMatch.catch(() => {});
+  check((await emitAck(guest, 'join_challenge', { code: created.code })).ok === true, 'the guest joins by code');
+  const [hm, gm] = await Promise.all([hostMatch, guestMatch]);
+  check(hm.isCapablanca === true && gm.isCapablanca === true && hm.isCapablancaRandom === false && hm.fen === CAPABLANCA_FEN && gm.fen === CAPABLANCA_FEN, 'both sides of a challenge are told isCapablanca: true, with the 10 x 8 position');
+  host.disconnect();
+  guest.disconnect();
+
+  // A whole Capablanca game to checkmate through the queue: 1.Ab3 f6 2.Axg8 Cf7 3.Axh7#.
+  const game = await pair('Capablanca', 'Capablanco', { isCapablanca: true });
+  check(game.ma.roomId === game.mb.roomId && game.ma.isCapablanca === true && game.mb.isCapablanca === true && game.ma.fen === CAPABLANCA_FEN, 'two Capablanca seekers are paired, from the 10 x 8 position');
+  const white = game.ma.color === 'w' ? game.a : game.b;
+  const black = game.ma.color === 'w' ? game.b : game.a;
+  const turn = (socket, from, to, promotion) => emitAck(socket, 'make_move', { roomId: game.ma.roomId, from, to, ...(promotion ? { promotion } : {}) });
+  check((await turn(white, 'c1', 'c2')).ok === false, 'an illegal move (the archbishop cannot step straight) is refused');
+  check((await turn(white, 'c1', 'b3')).san === 'Ab3', '1.Ab3: the archbishop jumps like a knight');
+  check((await turn(black, 'f7', 'f6')).ok === true, '1...f6');
+  check((await turn(white, 'b3', 'g8')).san === 'Axg8', '2.Axg8: and slides like a bishop');
+  check((await turn(black, 'h8', 'f7')).san === 'Cf7', '2...Cf7: the chancellor jumps like a knight');
+  const whiteOver = waitFor(white, 'game_over');
+  const blackOver = waitFor(black, 'game_over');
+  check((await turn(white, 'g8', 'h7')).san === 'Axh7#', '3.Axh7#');
+  const [wo, bo] = await Promise.all([whiteOver, blackOver]);
+  check(wo.reason === 'checkmate' && wo.winner === 'w' && bo.winner === 'w', 'both players get game_over {checkmate, winner: white}');
+  game.a.disconnect();
+  game.b.disconnect();
+
+  // Capablanca Random: the server picks the start; both players and a spectator get the same one, and the rejoin replays from it.
+  const crc = await pair('Crcalice', 'Crcbob', { isCapablancaRandom: true });
+  check(crc.ma.isCapablancaRandom === true && crc.mb.isCapablancaRandom === true && crc.ma.isCapablanca === false, 'match_found tells both clients isCapablancaRandom: true');
+  const ranks = crc.ma.fen.split(' ')[0].split('/');
+  check(crc.ma.fen === crc.mb.fen && ranks.length === 8 && ranks[1] === 'pppppppppp' && ranks[0] === ranks[7].toLowerCase(), 'both players get the SAME server-chosen CRC start, Black mirroring White');
+  const watcher = await connect('CrcWatcher');
+  const spectate = await emitAck(watcher, 'spectate_game', { roomId: crc.ma.roomId });
+  check(spectate.ok === true && spectate.state.isCapablancaRandom === true && spectate.state.fen === crc.ma.fen && spectate.state.initialFen === crc.ma.fen, 'a spectator gets the same start FEN');
+  watcher.disconnect();
+  const crcWhite = crc.ma.color === 'w' ? crc.a : crc.b;
+  check((await emitAck(crcWhite, 'make_move', { roomId: crc.ma.roomId, from: 'a2', to: 'a3' })).ok === true, 'White plays a pawn move');
+  const crcBlackMatch = crc.ma.color === 'b' ? crc.ma : crc.mb;
+  const crcBlackSocket = crc.ma.color === 'b' ? crc.a : crc.b;
+  const whiteSeesDrop = waitFor(crcWhite, 'opponent_disconnected');
+  crcBlackSocket.disconnect();
+  await whiteSeesDrop;
+  const back = await connect('CrcBlack (reconnected)');
+  const rejoin = await emitAck(back, 'rejoin_game', { roomId: crc.ma.roomId, playerToken: crcBlackMatch.playerToken });
+  check(rejoin.ok === true && rejoin.state.isCapablancaRandom === true && rejoin.state.initialFen === crc.ma.fen && rejoin.state.moves.length === 1, 'a rejoin gets the CRC start and the move list');
+  const resignOver = waitFor(crcWhite, 'game_over');
+  check((await emitAck(back, 'resign', { roomId: crc.ma.roomId })).ok === true, 'Black resigns');
+  const ro = await resignOver;
+  check(ro.reason === 'resignation' && ro.winner === 'w', 'White gets game_over {resignation, winner: white}');
+  crcWhite.disconnect();
+  back.disconnect();
+}
+
 async function testHordeOnline() {
   console.log('\n=== Horde: matchmaking, the 36-pawn start, a few turns, resignation ===');
   const timeControl = { initialSeconds: 300, incrementSeconds: 0 };
@@ -2150,6 +2259,7 @@ async function main() {
   await testRacingKingsOnline();
   await testTorpedoOnline();
   await testKnightmateOnline();
+  await testCapablancaOnline();
   await testFromPositionOnline();
   await testCrazyhouseOnline();
   await testNoTimeLimitOnline();

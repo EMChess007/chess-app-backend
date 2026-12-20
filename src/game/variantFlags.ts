@@ -20,6 +20,8 @@ export const VARIANT_FLAGS = {
   isRacingKings: 'racingKings',
   isTorpedo: 'torpedo',
   isKnightmate: 'knightmate',
+  isCapablanca: 'capablanca',
+  isCapablancaRandom: 'capablancaRandom',
   isCrazyhouse: 'crazyhouse',
 } as const;
 
@@ -45,6 +47,8 @@ const NAMES: Record<VariantWireKey, string> = {
   isRacingKings: 'Racing Kings',
   isTorpedo: 'Torpedo',
   isKnightmate: 'Knightmate',
+  isCapablanca: 'Capablanca',
+  isCapablancaRandom: 'Capablanca Random',
   isCrazyhouse: 'Crazyhouse',
 };
 

@@ -18,6 +18,8 @@ export interface QueueEntry {
   isRacingKings: boolean;
   isTorpedo: boolean;
   isKnightmate: boolean;
+  isCapablanca: boolean;
+  isCapablancaRandom: boolean;
   isCrazyhouse: boolean;
   /**
    * Accepted from the client but deliberately unused for pairing right now — matchmaking is
@@ -57,6 +59,8 @@ export class Matchmaker {
         q.isRacingKings === entry.isRacingKings &&
         q.isTorpedo === entry.isTorpedo &&
         q.isKnightmate === entry.isKnightmate &&
+        q.isCapablanca === entry.isCapablanca &&
+        q.isCapablancaRandom === entry.isCapablancaRandom &&
         q.isCrazyhouse === entry.isCrazyhouse &&
         q.timeControl.initialSeconds === entry.timeControl.initialSeconds &&
         q.timeControl.incrementSeconds === entry.timeControl.incrementSeconds

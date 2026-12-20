@@ -22,6 +22,7 @@ import {
 import { HORDE_START_FEN, getHordeWinnerFromFen } from './horde.js';
 import { RACING_KINGS_START_FEN, racingKingsOutcome } from './racingKings.js';
 import { KNIGHTMATE_START_FEN, kmParseFen, kmTimeoutResult } from './knightmate.js';
+import { CAPABLANCA_START_FEN, crcStartForNewGame } from './capablancaRoom.js';
 import { RESERVE_PIECE_TYPES, type CrazyhouseState } from './crazyhouse.js';
 import { describeGiveawayRejection, getGiveawayWinner, isLegalGiveawayMove } from './giveaway.js';
 import { buildPgn } from './pgn.js';
@@ -103,6 +104,10 @@ interface Room {
   torpedo: boolean;
   /** Knightmate -- see knightmate.ts: royal knight + commoners, promotion to q/r/b/m. */
   knightmate: boolean;
+  /** Capablanca (10 x 8) -- see capablancaRoom.ts: the engine is the generated capablanca/ copy; promotion also to 'a' / 'c'. */
+  capablanca: boolean;
+  /** Capablanca Random (CRC) -- like capablanca, from a start the server chose (crcStartForNewGame); `initialFen` holds it. */
+  capablancaRandom: boolean;
   /** Crazyhouse -- see crazyhouse.ts. The reserves/promoted squares live INSIDE room.engine (it updates them on every move/drop);
    * this flag only says whether to expose them. */
   crazyhouse: boolean;
@@ -164,6 +169,10 @@ export interface CreateRoomParams {
   torpedo: boolean;
   /** Knightmate -- see knightmate.ts: the room starts from KNIGHTMATE_START_FEN; the royal knight is 'k', the commoner 'm' (SAN "K" / "M", promotion "=M"). */
   knightmate: boolean;
+  /** Capablanca -- see capablancaRoom.ts: the room starts from CAPABLANCA_START (10 x 8). Optional: every pre-Capablanca caller is a non-Capablanca game. */
+  capablanca?: boolean;
+  /** Capablanca Random -- the SERVER picks the start (crcStartForNewGame) unless `initialFen` is given (tests). Optional, like capablanca. */
+  capablancaRandom?: boolean;
   /** Crazyhouse -- see crazyhouse.ts: an ordinary start position; a turn is a move OR a drop from the capturer's reserve. */
   crazyhouse: boolean;
   /** Required when `setupChess` is true — the merged, already-validated starting position built by
@@ -220,7 +229,11 @@ function initialClockMs(timeControl: TimeControl): number {
 }
 
 /** The `[Variant]` tag a finished room's PGN carries (undefined for the standard/Chess960-style modes, which replay as ordinary chess). */
-export function variantPgnTag(room: Pick<Room, 'giveaway' | 'atomic' | 'duckChess' | 'spellChess' | 'horde' | 'racingKings' | 'torpedo' | 'knightmate' | 'crazyhouse'>): string | undefined {
+export function variantPgnTag(
+  room: Pick<Room, 'giveaway' | 'atomic' | 'duckChess' | 'spellChess' | 'horde' | 'racingKings' | 'torpedo' | 'knightmate' | 'crazyhouse'> & Partial<Pick<Room, 'capablanca' | 'capablancaRandom'>>,
+): string | undefined {
+  if (room.capablanca) return 'Capablanca';
+  if (room.capablancaRandom) return 'Caparandom'; // Fairy-Stockfish's / pychess's name of Capablanca Random Chess
   return room.giveaway ? 'Antichess' : room.atomic ? 'Atomic' : room.duckChess ? 'Duck' : room.spellChess ? 'Spell' : room.horde ? 'Horde' : room.racingKings ? 'Racing Kings' : room.torpedo ? 'Torpedo' : room.knightmate ? 'Knightmate' : room.crazyhouse ? 'Crazyhouse' : undefined;
 }
 
@@ -258,7 +271,11 @@ export class RoomManager {
 
   createRoom(params: CreateRoomParams): CreateRoomResult {
     const id = randomUUID();
-    const initialFen = params.initialFen ?? (params.knightmate ? KNIGHTMATE_START_FEN : params.racingKings ? RACING_KINGS_START_FEN : params.horde ? HORDE_START_FEN : params.chess960 ? generateChess960Position() : START_FEN);
+    const capablanca = params.capablanca === true;
+    const capablancaRandom = params.capablancaRandom === true;
+    const initialFen =
+      params.initialFen ??
+      (capablancaRandom ? crcStartForNewGame().fen : capablanca ? CAPABLANCA_START_FEN : params.knightmate ? KNIGHTMATE_START_FEN : params.racingKings ? RACING_KINGS_START_FEN : params.horde ? HORDE_START_FEN : params.chess960 ? generateChess960Position() : START_FEN);
     const engine = new RoomChessEngine(initialFen, {
       chess960: params.chess960,
       initialFen,
@@ -270,6 +287,8 @@ export class RoomManager {
       racingKings: params.racingKings,
       torpedo: params.torpedo,
       knightmate: params.knightmate,
+      capablanca,
+      capablancaRandom,
       crazyhouse: params.crazyhouse,
     });
     const ms = initialClockMs(params.timeControl);
@@ -295,6 +314,8 @@ export class RoomManager {
       racingKings: params.racingKings,
       torpedo: params.torpedo,
       knightmate: params.knightmate,
+      capablanca,
+      capablancaRandom,
       crazyhouse: params.crazyhouse,
       spellState: initialSpellChessState(),
       repetitionKeys: [],
@@ -395,6 +416,10 @@ export class RoomManager {
     if (payload.promotion === 'm' ? !room.knightmate : room.knightmate && payload.promotion === 'n') {
       return { ok: false, error: 'Invalid move.' };
     }
+    // The Archbishop / Chancellor promotions ('a' / 'c') exist only in Capablanca / Capablanca Random (whose engine checks every other detail).
+    if ((payload.promotion === 'a' || payload.promotion === 'c') && !room.capablanca && !room.capablancaRandom) {
+      return { ok: false, error: 'Invalid move.' };
+    }
 
     // Duck Chess: a TURN is a regular move AND the duck's new square, applied as one unit. The move is tried on a
     // scratch engine first so a bad (or missing) duck destination refuses the WHOLE turn without touching the
@@ -463,7 +488,7 @@ export class RoomManager {
           ? room.engine.drop(payload.drop, payload.to)
           : room.fogOfWar || room.giveaway
             ? room.engine.movePseudoLegal(payload.from, payload.to, payload.promotion)
-            : room.engine.move(payload.from, payload.to, payload.promotion as 'n' | 'b' | 'r' | 'q' | undefined);
+            : room.engine.move(payload.from, payload.to, payload.promotion as Exclude<typeof payload.promotion, 'k'>);
     if (!result) {
       return { ok: false, error: 'Invalid move.' };
     }
@@ -640,6 +665,17 @@ export class RoomManager {
       } else {
         this.scheduleTimeout(room);
       }
+    } else if (room.capablanca || room.capablancaRandom) {
+      // Capablanca / CRC: the generated engine judges the whole game (capablancaGameResult: insufficient material, mate / stalemate, 50 moves, threefold
+      // over EVERY position since the start - Fairy-Stockfish's order). The room's generic repetition keys are 8 x 8 and are not consulted here.
+      const result = room.engine.getCapablancaResult();
+      if (!result || result.kind === 'ongoing') {
+        this.scheduleTimeout(room);
+      } else if (result.kind === 'checkmate') {
+        this.endGame(room, 'checkmate', result.winner);
+      } else {
+        this.endGame(room, result.kind === 'stalemate' ? 'stalemate' : result.kind === 'threefold' ? 'repetition' : 'draw', null);
+      }
     } else if (room.horde) {
       // Horde: Black wins the instant White has no pieces left -- checked FIRST, because chess.js reports that position as
       // STALEMATE (a draw): White to move, no moves, no check. Everything else is chess.js's own judgement via the horde-aware
@@ -746,6 +782,8 @@ export class RoomManager {
       state: {
         fen: room.fogOfWar ? buildRedactedFen(room.engine, color) : room.engine.getFen(),
         ...(room.fromPosition ? { initialFen: room.initialFen, isFromPosition: true } : {}),
+        // CRC: the start was the server's choice, so a rejoining player / spectator replays the move list from it (no isFromPosition: it is not that mode).
+        ...(room.capablancaRandom ? { initialFen: room.initialFen } : {}),
         turn: room.engine.getTurn(),
         color,
         timeControl: room.timeControl,
@@ -763,6 +801,8 @@ export class RoomManager {
         isRacingKings: room.racingKings,
         isTorpedo: room.torpedo,
         isKnightmate: room.knightmate,
+        isCapablanca: room.capablanca,
+        isCapablancaRandom: room.capablancaRandom,
         isCrazyhouse: room.crazyhouse,
         spellState: room.spellChess ? room.spellState : undefined,
         crazyhouse: room.crazyhouse ? room.engine.getCrazyhouseState() : undefined,
@@ -918,6 +958,8 @@ export class RoomManager {
         // design notes ("they're not cheating anyone since they're not competing").
         fen: room.engine.getFen(),
         ...(room.fromPosition ? { initialFen: room.initialFen, isFromPosition: true } : {}),
+        // CRC: the start was the server's choice, so a rejoining player / spectator replays the move list from it (no isFromPosition: it is not that mode).
+        ...(room.capablancaRandom ? { initialFen: room.initialFen } : {}),
         turn: room.engine.getTurn(),
         timeControl: room.timeControl,
         isChess960: room.chess960,
@@ -934,6 +976,8 @@ export class RoomManager {
         isRacingKings: room.racingKings,
         isTorpedo: room.torpedo,
         isKnightmate: room.knightmate,
+        isCapablanca: room.capablanca,
+        isCapablancaRandom: room.capablancaRandom,
         isCrazyhouse: room.crazyhouse,
         spellState: room.spellChess ? room.spellState : undefined,
         crazyhouse: room.crazyhouse ? room.engine.getCrazyhouseState() : undefined,

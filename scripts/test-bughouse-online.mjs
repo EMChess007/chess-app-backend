@@ -217,12 +217,22 @@ async function testWholeMatchSync() {
   const spectate = await emitAck(sockets[2], 'bug_spectate_game', { roomId });
   check(spectate.ok === true && spectate.state.roomId === roomId && spectate.state.seats.length === 4, 'a spectator joins the running match and gets both boards in one snapshot');
   const seatOf = matches.map((m) => m.seat);
+  const botSeats = new Set(matches[0].seats.filter((s) => s.kind === 'bot').map((s) => s.seat));
+  const startMs = matches[0].serverNowMs;
+  // Evidence (command #83b): which seats the shuffle dealt. Seats 0/1 play board A, 2/3 board B (seatPlace), so 1 deal in 3 puts both humans on ONE board.
+  console.log(`  · seats: humans ${seatOf.map((s) => `${s} (board ${seatPlace(s).board})`).join(', ')}; bots ${[...botSeats].map((s) => `${s} (board ${seatPlace(s).board})`).join(', ')}`);
   let played = 0;
   let failures = 0;
   const target = 26;
-  for (let guard = 0; guard < 4000 && played < target; guard++) {
+  // Command #83b: the match also runs until the bots have committed BOT_TARGET actions. Without it, a deal with both humans on ONE board (1 in 3) let them trade their 26 actions in
+  // ~2-3 s and the test resigned before a paced bot (3 | 2: 3.2 .. 4.8 s per move) had moved: "the bots played 0 actions" (reproduced locally 2 runs of 3; CI job 156710947041).
+  // Once the humans reach their target they stop moving and wait, on that condition, for the bots; the bound (the guard) only turns a hang into a failure.
+  const BOT_TARGET = 3;
+  const botActions = () => inboxes[0].states.reduce((n, st) => n + st.events.filter((e) => (e.kind === 'move' || e.kind === 'drop') && botSeats.has(e.seat)).length, 0);
+  for (let guard = 0; guard < 4000 && (played < target || botActions() < BOT_TARGET); guard++) {
     let acted = false;
     for (const [i, socket] of humans.entries()) {
+      if (played >= target) break;
       const text = latestText(inboxes[i]);
       if (!turnOf(text, seatOf[i])) continue;
       const action = pickAction(text, seatOf[i]);
@@ -240,9 +250,11 @@ async function testWholeMatchSync() {
   }
   checkConditional(played >= 10, `the humans played ${played} legal actions (moves and drops) while the bots played theirs`);
   check(failures === 0, 'every legal action a human sent was accepted by the server');
+  let resignedByTest = false;
   if (inboxes[0].gameOvers.length === 0) {
     const resign = await emitAck(humans[0], 'bug_resign', { roomId });
     assert.ok(resign.ok === true);
+    resignedByTest = true;
   }
   await until('every connection saw the game over', () => inboxes.every((b) => b.gameOvers.length === 1));
   await sleep(150);
@@ -254,17 +266,22 @@ async function testWholeMatchSync() {
   check(inboxes.every((b) => b.gameOvers[0].state === last.state) && inboxes.every((b) => b.states[b.states.length - 1].state === last.state), 'the final snapshot and the game over agree on every connection');
   // Command #71e: the bots play at a human-like pace. On the SERVER's own clock (serverNowMs of each commit, so network delay cannot blur it), every bot move or drop comes at least the
   // 1 s floor after the previous commit on its board (its turn cannot have started earlier). At 3 | 2 a bot's pause is ~3.2 .. 4.8 s with a full clock; 1000 ms is the floor of every control.
-  const botSeats = new Set(matches[0].seats.filter((s) => s.kind === 'bot').map((s) => s.seat));
-  const lastOnBoard = { A: matches[0].serverNowMs, B: matches[0].serverNowMs };
+  const lastOnBoard = { A: startMs, B: startMs };
   const botGaps = [];
+  const botCommits = [];
   for (const st of inboxes[0].states) {
     for (const e of st.events) {
       if (e.kind !== 'move' && e.kind !== 'drop') continue;
-      if (botSeats.has(e.seat)) botGaps.push(st.serverNowMs - lastOnBoard[e.board]);
+      if (botSeats.has(e.seat)) {
+        botGaps.push(st.serverNowMs - lastOnBoard[e.board]);
+        botCommits.push(`seat ${e.seat} +${st.serverNowMs - startMs} ms`);
+      }
       lastOnBoard[e.board] = st.serverNowMs;
     }
   }
-  checkConditional(botGaps.length >= 3, `the bots played ${botGaps.length} actions (shortest gap after their board's previous commit: ${Math.min(...botGaps)} ms)`);
+  console.log(`  · bot commits (server clock, from the match start): ${botCommits.join(', ') || 'none'}`);
+  console.log(`  · the match ended at +${last.serverNowMs - startMs} ms after ${inboxes[0].states.length} states: ${JSON.stringify(deserializeMatch(last.state).match?.result ?? null)}${resignedByTest ? ' (the test resigned it)' : ''}`);
+  checkConditional(botGaps.length >= BOT_TARGET, `the bots played ${botGaps.length} actions (shortest gap after their board's previous commit: ${botGaps.length > 0 ? `${Math.min(...botGaps)} ms` : 'none'})`);
   check(botGaps.every((gap) => gap >= 1000), 'no bot move or drop came sooner than 1000 ms after the previous commit on its board (the pacing floor; was 200 / 450 ms)');
   const parsed = deserializeMatch(last.state);
   check(parsed.ok && parsed.match.result !== null && serializeMatch(parsed.match) === last.state, 'the final snapshot reads back through the engine and carries the result');

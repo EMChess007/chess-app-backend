@@ -70,6 +70,13 @@ export function roomFlagsFrom(wire: VariantWireFlags): VariantRoomFlags {
   return room;
 }
 
+/** Room flags -> the wire flags (the reverse of `roomFlagsFrom`): what a list of live games sends so a client can name each game's variant (command #83). */
+export function wireFlagsFromRoom(room: VariantRoomFlags): VariantWireFlags {
+  const wire = {} as VariantWireFlags;
+  for (const key of VARIANT_WIRE_KEYS) wire[key] = Boolean(room[VARIANT_FLAGS[key]]);
+  return wire;
+}
+
 /** null when the flag set is playable; otherwise the error text. An exclusive variant combined with ANY other flag is impossible. */
 export function variantConflictError(wire: VariantWireFlags): string | null {
   const on = VARIANT_WIRE_KEYS.filter((key) => wire[key]);

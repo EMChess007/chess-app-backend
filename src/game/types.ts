@@ -274,10 +274,11 @@ export interface SpectatorMovePayload extends OpponentMovePayload {
   mover: PieceColor;
 }
 
-export interface ActiveGameSummary {
+/** A live game in the Spectate list. Every 2-player variant flag rides along (command #83: the list names the variant, Capablanca / CRC included);
+ * the fields are additive, so an older client that reads only `isChess960` is unaffected. */
+export interface ActiveGameSummary extends TournamentVariantWire {
   roomId: string;
   timeControlLabel: string;
-  isChess960: boolean;
   whiteUsername: string;
   blackUsername: string;
 }

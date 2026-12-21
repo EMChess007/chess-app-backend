@@ -197,6 +197,27 @@ console.log('\n=== 4. Capablanca Random: the server picks the start; everyone se
   // A repeat among 8 draws from 84000 setups is possible; ALL 8 equal (a fixed seed) is not (p ~ 1e-34).
   check(starts.size >= 2, '8 new CRC rooms do not all get the same setup (the server draws a fresh seed per game)');
   check(new RoomChessEngine(undefined, { capablanca: true }).getFen() === CAPABLANCA_START_FEN, 'the engine defaults to the classic start');
+
+  // --- 5. The Spectate list names the variant (command #83) ------------------------------------------
+  console.log('\n=== 5. The live-games list carries every variant flag (Capablanca / CRC named in the Spectate list) ===');
+  // Guests only (userId null): no account is registered, so nothing to clean up and no database read (listActiveGames looks up usernames only for signed-in seats).
+  const capa = open('list-capa');
+  const classic = rooms.createRoom({ white: { socketId: 'list-cl-w', userId: null }, black: { socketId: 'list-cl-b', userId: null }, timeControl: { initialSeconds: 300, incrementSeconds: 0 }, ...NO_VARIANT });
+  const listed = await rooms.listActiveGames();
+  const byId = new Map(listed.map((g) => [g.roomId, g]));
+  const capaRow = byId.get(capa.roomId);
+  const crcRow = byId.get(crc.roomId);
+  const classicRow = byId.get(classic.roomId);
+  check(capaRow?.isCapablanca === true && capaRow?.isCapablancaRandom === false, 'a Capablanca game is listed with isCapablanca true, isCapablancaRandom false');
+  check(crcRow?.isCapablancaRandom === true && crcRow?.isCapablanca === false, 'a CRC game is listed with isCapablancaRandom true, isCapablanca false');
+  check(classicRow !== undefined && Object.entries(classicRow).every(([k, v]) => !k.startsWith('is') || v === false), 'a Classic game is listed with every variant flag false');
+  // The wire keys, as LITERALS (a test that read them from variantFlags.ts could not catch a key dropped there): every 2-player variant, all booleans.
+  const WIRE_KEYS = ['isChess960', 'isKingOfTheHill', 'isThreeCheck', 'isSetupChess', 'isFogOfWar', 'isGiveaway', 'isAtomic', 'isDuckChess', 'isSpellChess', 'isHorde', 'isRacingKings', 'isTorpedo', 'isKnightmate', 'isCapablanca', 'isCapablancaRandom', 'isCrazyhouse'];
+  checkEqual(Object.keys(capaRow ?? {}).filter((k) => k.startsWith('is')).sort(), [...WIRE_KEYS].sort(), 'each row carries exactly the 16 variant wire keys');
+  check(listed.every((g) => WIRE_KEYS.every((k) => typeof g[k] === 'boolean')), 'every flag of every row is a boolean');
+  // Old clients read only these fields: they keep their names and types (no breaking change).
+  check(['roomId', 'timeControlLabel', 'whiteUsername', 'blackUsername'].every((k) => typeof capaRow?.[k] === 'string') && typeof capaRow?.isChess960 === 'boolean', 'the fields an older client reads are unchanged (roomId, timeControlLabel, isChess960, usernames)');
+  check(capaRow?.whiteUsername === 'Guest' && capaRow?.blackUsername === 'Guest', 'guest seats are still named "Guest"');
 }
 
 console.log(`\nAll ${passed} Capablanca server checks passed.`);

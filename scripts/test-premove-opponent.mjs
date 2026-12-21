@@ -35,4 +35,25 @@ assert.ok(!deployed.stderr.includes('example.invalid') && !deployed.stdout.inclu
 passed++;
 console.log('  ok  the refusal does not echo the URL');
 
+// command #83: the Capablanca opponent + spectator of the Android run (scripts/capablanca-opponent.mjs) has the same guards, plus a required --state file.
+const capablanca = path.join(path.dirname(fileURLToPath(import.meta.url)), 'capablanca-opponent.mjs');
+const runCapa = (args, env = {}) => spawnSync(process.execPath, [capablanca, ...args], { encoding: 'utf8', timeout: 20_000, env: { ...process.env, BACKEND_URL: '', ...env } });
+function refusedCapa(name, args, env) {
+  const r = runCapa(args, env);
+  assert.equal(r.status, 2, `capablanca-opponent ${name}: exit status ${r.status}, stderr: ${r.stderr}`);
+  passed++;
+  console.log(`  ok  capablanca-opponent: ${name}`);
+  return r;
+}
+refusedCapa('no code', ['--state=/tmp/x.json']);
+refusedCapa('no --state file', ['K7M2PQ']);
+refusedCapa('a code with a character outside the invite alphabet', ['K7M2P0', '--state=/tmp/x.json']);
+refusedCapa('a delay above 60 s', ['K7M2PQ', '--state=/tmp/x.json', '--delay=60001']);
+refusedCapa('a hold above 15 minutes', ['K7M2PQ', '--state=/tmp/x.json', '--hold=900001']);
+const capaDeployed = refusedCapa('a deployed backend URL', ['K7M2PQ', '--state=/tmp/x.json'], { BACKEND_URL: 'https://example.invalid' });
+assert.ok(!capaDeployed.stderr.includes('example.invalid') && !capaDeployed.stdout.includes('example.invalid'), 'the refusal must not echo the URL');
+passed++;
+console.log('  ok  capablanca-opponent: the refusal does not echo the URL');
+refusedCapa('a URL that does not parse', ['K7M2PQ', '--state=/tmp/x.json'], { BACKEND_URL: 'not a url' });
+
 console.log(`\npremove-opponent guards: ${passed} checks passed`);

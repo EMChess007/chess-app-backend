@@ -26,6 +26,7 @@ import { CAPABLANCA_START_FEN, crcStartForNewGame } from './capablancaRoom.js';
 import { RESERVE_PIECE_TYPES, type CrazyhouseState } from './crazyhouse.js';
 import { describeGiveawayRejection, getGiveawayWinner, isLegalGiveawayMove } from './giveaway.js';
 import { buildPgn } from './pgn.js';
+import { wireFlagsFromRoom } from './variantFlags.js';
 import { RoomChessEngine, START_FEN, type AppliedMove, type PieceColor } from './RoomChessEngine.js';
 import type {
   ActiveGameSummary,
@@ -930,7 +931,7 @@ export class RoomManager {
     return rooms.map((r) => ({
       roomId: r.id,
       timeControlLabel: r.timeControlLabel,
-      isChess960: r.chess960,
+      ...wireFlagsFromRoom(r),
       whiteUsername: nameFor(r.players.w.userId),
       blackUsername: nameFor(r.players.b.userId),
     }));

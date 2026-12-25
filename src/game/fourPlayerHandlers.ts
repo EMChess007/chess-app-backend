@@ -45,7 +45,7 @@ import {
 } from './fourPlayerRoomWire.js';
 import { validateFourJoinQueue, type FourQueueUpdatePayload, type FourTimeControl, type FourVariant } from './fourPlayerWire.js';
 
-const FOUR_ROOM_MESSAGES: FriendRoomMessages = {
+export const FOUR_ROOM_MESSAGES: FriendRoomMessages = {
   login: FOUR_ROOM_LOGIN_MESSAGE,
   haveRoom: FOUR_ROOM_HAVE_ROOM_MESSAGE,
   busy: FOUR_ROOM_BUSY_MESSAGE,
@@ -76,8 +76,10 @@ export interface FourHandlerDeps {
 
 type Reply = (response: unknown) => void;
 
+// `userIdFromHandshake`, `usernameFromDatabase`, `listen` and FOUR_ROOM_MESSAGES are exported for the multi-seat family (multiSeatHandlers.ts), which has the same boundary with the network.
+
 /** The same rule as the 2-player server's `extractUserId` (socketHandlers.ts): a valid JWT identifies a user; no token, or a bad one, is a guest. */
-function userIdFromHandshake(socket: Socket): string | null {
+export function userIdFromHandshake(socket: Socket): string | null {
   const token = socket.handshake?.auth?.token;
   if (typeof token !== 'string' || !token) return null;
   try {
@@ -87,7 +89,7 @@ function userIdFromHandshake(socket: Socket): string | null {
   }
 }
 
-async function usernameFromDatabase(userId: string): Promise<string> {
+export async function usernameFromDatabase(userId: string): Promise<string> {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { username: true } });
   return user?.username ?? 'Player';
 }
@@ -98,7 +100,7 @@ async function usernameFromDatabase(userId: string): Promise<string> {
  * EQUIVALENT-MUTANT NOTE (W4 set, "an ack passed first is also taken as the payload"): `typeof first === 'function' ? undefined : first` could be just
  * `first` - every event validates its payload as `unknown`, and a function and `undefined` are both "not an object", so the reply is the same refusal.
  */
-function listen(socket: Socket, event: string, handler: (payload: unknown, reply: Reply) => void | Promise<void>): void {
+export function listen(socket: Socket, event: string, handler: (payload: unknown, reply: Reply) => void | Promise<void>): void {
   socket.on(event, (first: unknown, second: unknown) => {
     // socket.io puts the ack LAST: a client that sends no payload leaves it in first place; anything that is not a function is no ack.
     const ack = typeof second === 'function' ? second : typeof first === 'function' ? first : undefined;

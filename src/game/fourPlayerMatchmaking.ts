@@ -20,13 +20,25 @@
  *
  * If starting a game throws, the humans are put BACK at the front of their lobby (and the timer is re-evaluated) instead of vanishing from
  * the queue with no game: a bug must never silently eat a lobby.
+ *
+ * ANY NUMBER OF SEATS (command #92). The lobby is `SeatMatchmaker`, told how many seats a game has, which variants exist and from how many humans the bots may fill the rest (null = never:
+ * only a full table of humans starts). `FourPlayerMatchmaker` is that class with the rules above; 3 Player Chess is the same class with 3 seats and no fill (multiSeatHandlers.ts).
  */
 import { randomInt as cryptoRandomInt } from 'node:crypto';
 import { FOUR_BOT_ELO, FOUR_BOT_NAME, FOUR_MIN_HUMANS, resolveFourFillWaitMs } from './fourPlayerConfig.js';
 import type { FourSeatSetup, FourSeatSetups } from './fourPlayerRooms.js';
-import { validateFourTimeControl, validateFourVariant, type FourAck, type FourQueueUpdatePayload, type FourTimeControl, type FourVariant } from './fourPlayerWire.js';
+import { validateFourTimeControl, validateFourVariant, type FourAck, type FourQueueUpdatePayload, type FourTimeControl, type FourValidation, type FourVariant } from './fourPlayerWire.js';
 
-export interface FourQueueEntry {
+/** What makes a family's lobby its own. */
+export interface SeatLobbyRules<V extends string> {
+  /** Seats per game; this many humans start at once. */
+  seats: number;
+  /** With this many humans waiting the fill timer runs and bots take the empty seats when it ends; null = bots never fill a queue. */
+  minHumansToFill: number | null;
+  validateVariant(value: unknown): FourValidation<V>;
+}
+
+export interface SeatQueueEntry<V extends string> {
   socketId: string;
   userId: string | null;
   /** Shown to the other players: a username, "Guest"... (resolved by the caller). */
@@ -34,13 +46,14 @@ export interface FourQueueEntry {
   timeControl: FourTimeControl;
   timeControlLabel?: string;
   /** The game queued for; omitted when joining = 4 Player Chess. */
-  variant?: FourVariant;
+  variant?: V;
   joinedAt: number;
 }
+export type FourQueueEntry = SeatQueueEntry<FourVariant>;
 
-export interface FourMatchmakerDeps {
-  /** Starts a game with the four seats already shuffled. May throw: the humans are then put back in their lobby. */
-  startGame(seats: FourSeatSetups, timeControl: FourTimeControl, timeControlLabel: string | undefined, variant: FourVariant): void;
+export interface SeatMatchmakerDeps<V extends string, S extends readonly FourSeatSetup[]> {
+  /** Starts a game with the seats already shuffled. May throw: the humans are then put back in their lobby. */
+  startGame(seats: S, timeControl: FourTimeControl, timeControlLabel: string | undefined, variant: V): void;
   /** Sends a queued socket its lobby's state. Must not throw (the matchmaker does not guard it). */
   notify(socketId: string, update: FourQueueUpdatePayload): void;
   /** The fill wait in ms; default resolveFourFillWaitMs() (30 s, or the dev/test override). */
@@ -48,17 +61,18 @@ export interface FourMatchmakerDeps {
   /** A uniform integer in [0, maxExclusive); default crypto.randomInt. Injected so a test can enumerate every shuffle. */
   randomInt?: (maxExclusive: number) => number;
 }
+export type FourMatchmakerDeps = SeatMatchmakerDeps<FourVariant, FourSeatSetups>;
 
-interface Lobby {
+interface Lobby<V extends string> {
   key: string;
   timeControl: FourTimeControl;
-  variant: FourVariant;
-  entries: FourQueueEntry[];
+  variant: V;
+  entries: SeatQueueEntry<V>[];
   timer: ReturnType<typeof setTimeout> | null;
   timerStartedAt: number;
 }
 
-const keyOf = (tc: FourTimeControl, variant: FourVariant): string => `${tc.initialSeconds}|${tc.incrementSeconds}|${variant}`;
+const keyOf = (tc: FourTimeControl, variant: string): string => `${tc.initialSeconds}|${tc.incrementSeconds}|${variant}`;
 
 /** Fisher-Yates with an injectable uniform integer source: every permutation is reachable and, with a uniform source, equally likely. */
 export function shuffled<T>(items: readonly T[], randomInt: (maxExclusive: number) => number): T[] {
@@ -70,24 +84,27 @@ export function shuffled<T>(items: readonly T[], randomInt: (maxExclusive: numbe
   return out;
 }
 
-export class FourPlayerMatchmaker {
-  private lobbies = new Map<string, Lobby>();
+export class SeatMatchmaker<V extends string, S extends readonly FourSeatSetup[] = FourSeatSetup[]> {
+  private lobbies = new Map<string, Lobby<V>>();
   private socketToKey = new Map<string, string>();
   private readonly fillWaitMs: number;
   private readonly randomInt: (maxExclusive: number) => number;
 
-  constructor(private deps: FourMatchmakerDeps) {
+  constructor(
+    private rules: SeatLobbyRules<V>,
+    private deps: SeatMatchmakerDeps<V, S>
+  ) {
     this.fillWaitMs = deps.fillWaitMs ?? resolveFourFillWaitMs();
     this.randomInt = deps.randomInt ?? ((n) => cryptoRandomInt(n));
   }
 
   /** Queues a human. One entry per socket across ALL lobbies; the time control must be inside the live range. */
-  join(entry: Omit<FourQueueEntry, 'joinedAt'>): FourAck {
+  join(entry: Omit<SeatQueueEntry<V>, 'joinedAt'>): FourAck {
     const timeControl = validateFourTimeControl(entry.timeControl);
     if (!timeControl.ok) return timeControl;
     // EQUIVALENT-MUTANT NOTE (W4 socket-level set, "the variant is not validated"): over a real socket the handler's shared validator refuses an unknown variant BEFORE
     // the matchmaker is reached, so this is a second line of defence for direct callers; it is pinned in-process (test-fourplayer-giveaway.mjs section 5 joins the matchmaker directly) and killed there.
-    const variant = validateFourVariant(entry.variant);
+    const variant = this.rules.validateVariant(entry.variant);
     if (!variant.ok) return variant;
     if (this.socketToKey.has(entry.socketId)) return { ok: false, error: 'You are already in a queue.' };
 
@@ -102,7 +119,7 @@ export class FourPlayerMatchmaker {
     lobby.entries.push({ ...entry, timeControl: timeControl.value, variant: variant.value, joinedAt: Date.now() });
     this.socketToKey.set(entry.socketId, key);
 
-    if (lobby.entries.length >= 4) this.start(lobby);
+    if (lobby.entries.length >= this.rules.seats) this.start(lobby);
     else {
       this.rearmTimer(lobby);
       this.notifyLobby(lobby);
@@ -141,15 +158,20 @@ export class FourPlayerMatchmaker {
     return this.socketToKey.size;
   }
 
-  /** Humans waiting in the lobby for this time control and variant (default 4 Player Chess). */
-  lobbySize(timeControl: FourTimeControl, variant: FourVariant = 'ffa'): number {
+  /** Humans waiting in the lobby for this time control and variant. */
+  lobbySize(timeControl: FourTimeControl, variant: V): number {
     return this.lobbies.get(keyOf(timeControl, variant))?.entries.length ?? 0;
   }
 
-  /** The fill timer exists exactly while the lobby holds at least FOUR_MIN_HUMANS: started the moment it first does (and not restarted by
+  /** Whether the lobby holds enough humans for the bots to fill the rest (never, in a family whose queue takes humans only). */
+  private mayFill(lobby: Lobby<V>): boolean {
+    return this.rules.minHumansToFill !== null && lobby.entries.length >= this.rules.minHumansToFill;
+  }
+
+  /** The fill timer exists exactly while the lobby holds at least `minHumansToFill` humans: started the moment it first does (and not restarted by
    * the next join), cancelled the moment it stops. */
-  private rearmTimer(lobby: Lobby): void {
-    if (lobby.entries.length >= FOUR_MIN_HUMANS) {
+  private rearmTimer(lobby: Lobby<V>): void {
+    if (this.mayFill(lobby)) {
       if (!lobby.timer) {
         lobby.timerStartedAt = Date.now();
         lobby.timer = setTimeout(() => this.onFillTimer(lobby), this.fillWaitMs);
@@ -165,33 +187,33 @@ export class FourPlayerMatchmaker {
    * timer whenever the lobby changes or drops below two, and a replaced lobby's timer is cleared with it - so the callback only ever sees its own,
    * still-qualifying lobby; removing either half changes nothing observable.
    */
-  private onFillTimer(lobby: Lobby): void {
+  private onFillTimer(lobby: Lobby<V>): void {
     lobby.timer = null;
-    if (this.lobbies.get(lobby.key) !== lobby || lobby.entries.length < FOUR_MIN_HUMANS) return;
+    if (this.lobbies.get(lobby.key) !== lobby || !this.mayFill(lobby)) return;
     this.start(lobby);
   }
 
-  private fillInMs(lobby: Lobby): number | null {
+  private fillInMs(lobby: Lobby<V>): number | null {
     return lobby.timer ? Math.max(0, this.fillWaitMs - (Date.now() - lobby.timerStartedAt)) : null;
   }
 
-  private notifyLobby(lobby: Lobby): void {
+  private notifyLobby(lobby: Lobby<V>): void {
     const update: FourQueueUpdatePayload = { queued: lobby.entries.length, fillInMs: this.fillInMs(lobby) };
     for (const entry of lobby.entries) this.deps.notify(entry.socketId, update);
   }
 
-  /** Takes every queued human of the lobby (at most four), adds bots up to four seats, shuffles, and starts the game. */
-  private start(lobby: Lobby): void {
+  /** Takes every queued human of the lobby (at most one per seat), adds bots up to the number of seats, shuffles, and starts the game. */
+  private start(lobby: Lobby<V>): void {
     if (lobby.timer) clearTimeout(lobby.timer);
     lobby.timer = null;
-    const entries = lobby.entries.splice(0, 4);
+    const entries = lobby.entries.splice(0, this.rules.seats);
     for (const e of entries) this.socketToKey.delete(e.socketId);
     if (lobby.entries.length === 0) this.lobbies.delete(lobby.key);
 
     // (a guest's seat carries no userId at all; a signed-in one carries it for hasLiveSeatFor - one account, one seat)
     const humans: FourSeatSetup[] = entries.map((e) => ({ kind: 'human', socketId: e.socketId, name: e.name, ...(e.userId ? { userId: e.userId } : {}) }));
-    const bots: FourSeatSetup[] = Array.from({ length: 4 - entries.length }, () => ({ kind: 'bot', socketId: null, name: FOUR_BOT_NAME, elo: FOUR_BOT_ELO, botReason: 'fill' }));
-    const seats = shuffled([...humans, ...bots], this.randomInt) as FourSeatSetups;
+    const bots: FourSeatSetup[] = Array.from({ length: this.rules.seats - entries.length }, () => ({ kind: 'bot', socketId: null, name: FOUR_BOT_NAME, elo: FOUR_BOT_ELO, botReason: 'fill' }));
+    const seats = shuffled([...humans, ...bots], this.randomInt) as readonly FourSeatSetup[] as S; // (exactly `rules.seats` of them: S is that tuple)
     try {
       this.deps.startGame(seats, lobby.timeControl, entries[0]?.timeControlLabel, lobby.variant);
     } catch (err) {
@@ -204,7 +226,7 @@ export class FourPlayerMatchmaker {
    * EQUIVALENT-MUTANT NOTE (W4 set, "restored humans go to the back of the queue"): `unshift` vs `push` is unobservable today - a start takes every
    * entry it will ever take, `restore` runs synchronously right after it, and nothing can join in between - so the lobby is empty and the order is
    * moot. `unshift` is kept because it is the right behaviour the moment a start can be asynchronous. */
-  private restore(lobby: Lobby, entries: FourQueueEntry[]): void {
+  private restore(lobby: Lobby<V>, entries: SeatQueueEntry<V>[]): void {
     let target = this.lobbies.get(lobby.key);
     if (!target) {
       target = lobby;
@@ -214,5 +236,16 @@ export class FourPlayerMatchmaker {
     for (const e of entries) this.socketToKey.set(e.socketId, lobby.key);
     this.rearmTimer(target);
     this.notifyLobby(target);
+  }
+}
+
+/** The 4-seat family's lobby: four seats, bots fill from FOUR_MIN_HUMANS on, a join that names no variant is 4 Player Chess. */
+export class FourPlayerMatchmaker extends SeatMatchmaker<FourVariant, FourSeatSetups> {
+  constructor(deps: FourMatchmakerDeps) {
+    super({ seats: 4, minHumansToFill: FOUR_MIN_HUMANS, validateVariant: validateFourVariant }, deps);
+  }
+
+  override lobbySize(timeControl: FourTimeControl, variant: FourVariant = 'ffa'): number {
+    return super.lobbySize(timeControl, variant);
   }
 }

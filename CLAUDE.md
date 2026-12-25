@@ -16,8 +16,8 @@ Prisma + PostgreSQL. Production = Render (server) + Neon (DB) + Sentry; sessions
 ## HARD RULES
 - Never connect to Neon / Render. `.env` is test-only, git-ignored, never committed, never printed. Local database only.
 - File edits ONLY with Edit / Write (no heredoc / sed / python / node -e writes).
-- `src/game/fourPlayer/*`, `src/game/bughouse/*` and `src/game/capablanca/*` (+ `src/game/boardGeometry.ts`, `boardGestures.ts`) are GENERATED from the app source
-  (`npm run sync:fourplayer` / `sync:bughouse` / `sync:capablanca`): never edit them here. Capablanca rooms: `capablancaRoom.ts`, `npm run test:capablanca`.
+- `src/game/fourPlayer/*`, `src/game/bughouse/*`, `src/game/capablanca/*` (+ `src/game/boardGeometry.ts`, `boardGestures.ts`) and `src/game/multiSeat/*` (+ `src/game/multiSeatWire.ts`) are GENERATED
+  from the app source (`npm run sync:fourplayer` / `sync:bughouse` / `sync:capablanca` / `sync:multiseat`): never edit them here. Capablanca rooms: `capablancaRoom.ts`, `npm run test:capablanca`.
 - The build must work with `NODE_ENV=production` (`tsc`, `prisma`, `@types/*` stay in `dependencies`; `npm run check:productionInstall`).
 - Test-only switches follow CHECKLIST.md section 7 (opt-in name, ignored in production, finite value, never in workflows or `.env.example`).
 - Every task finishes in < 1 hour; if it won't, do what fits, push cleanly, report what remains.
@@ -46,6 +46,8 @@ Prisma + PostgreSQL. Production = Render (server) + Neon (DB) + Sentry; sessions
   - 4-seat engine (4 Player / Giveaway / Chaturaji): `fourPlayer/` (GENERATED), `fourPlayer{Rooms,Handlers,Matchmaking,RoomWire,Wire,Config}.ts`,
     friend rooms `friendRooms.ts`. Spec: app repo FOUR_PLAYER_*_SPEC.md, CHATURAJI_SPEC.md.
   - Crazy Bughouse: `bughouse/` (GENERATED), `bughouse{Rooms,Handlers,Matchmaking,FriendRooms,Config,RoomLimiter}.ts`. Spec: app repo BUGHOUSE_SPEC.md.
+  - 3 Player Chess (`multi_*` events): `multiSeat/` + `multiSeatWire.ts` (GENERATED), `multiSeat{Rooms,Handlers,Config}.ts`; the lobby is `SeatMatchmaker` in `fourPlayerMatchmaking.ts`, friend rooms `friendRooms.ts`.
+    `npm run test:multiseat` / `test:multiseatHandlers`. Spec: app repo MULTISEAT_SPEC.md section 16.
 - Time controls: the shared list lives in the app (`src/logic/timeControls.ts`); the server validates ids (`isUnlimitedTimeControl` in `rooms.ts`).
 - `prisma/` schema + migrations; `scripts/` = test scripts (`test-*.mjs`), sync scripts, `e2e-browser/` (own private stack on its own ports),
   nightly fuzz. CI: `.github/workflows/ci.yml`, `nightly.yml`, `security-audit.yml`.

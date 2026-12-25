@@ -8,6 +8,7 @@ import { Server as SocketIOServer } from 'socket.io';
 import { registerBughouseHandlers } from './game/bughouseHandlers.js';
 import { resolveBughouseTestSeed, seededBughouseDeps } from './game/bughouseTestSwitches.js';
 import { registerFourPlayerHandlers } from './game/fourPlayerHandlers.js';
+import { registerMultiSeatHandlers } from './game/multiSeatHandlers.js';
 import { FourStartSnapshots, createFourTestSetupRouter, resolveFourTestSeed, resolveFourTestSetup, seededFourDeps } from './game/fourTestSwitches.js';
 import { registerSocketHandlers } from './game/socketHandlers.js';
 import { createAuthLimiter } from './lib/authRateLimit.js';
@@ -99,6 +100,8 @@ registerSocketHandlers(io);
 registerFourPlayerHandlers(io, { ...seededFourDeps(fourTestSeed), ...(fourTestSetup ? { startSnapshotFor: (variant) => fourStartSnapshots.take(variant) } : {}) });
 // Bughouse Online: its own `bug_*` events on its own connection listener, its own matchmaker and room manager (BUGHOUSE_SPEC.md W2). With the seed switch unset (production, and every normal run; src/game/bughouseTestSwitches.ts) nothing is seeded.
 registerBughouseHandlers(io, seededBughouseDeps(resolveBughouseTestSeed()));
+// 3 Player Chess Online: its own `multi_*` events on its own connection listener, its own queue, friend rooms and room manager (command #92; the app's MULTISEAT_SPEC.md section 16).
+registerMultiSeatHandlers(io);
 
 // Listening on 0.0.0.0 (not just localhost) so devices on the same LAN — e.g. a phone
 // running Expo Go — can reach this server via the computer's local network IP.

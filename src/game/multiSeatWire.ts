@@ -16,7 +16,8 @@
  * WHAT IS NOT AS IN 4 PLAYER: the queue starts only with a human in every seat (bots play in friend rooms only), and a player who stays away is OUT (actor `abandon`, grey pieces); no bot
  * takes the seat over.
  *
- * EXCLUSIVE WITH EVERY OTHER VARIANT: `threePlayer` is a room / queue / friend-room variant of THIS family only. It is no `FourVariant` and no 2-player flag, and this family accepts no other id.
+ * EXCLUSIVE WITH EVERY OTHER VARIANT: `threePlayer`, `fivePlayer` and `sixPlayer` are room / queue / friend-room variants of THIS family only, and exclusive with each other. None is a
+ * `FourVariant` or a 2-player flag, and this family accepts no other id.
  */
 import { validateFourId, validateFourTimeControl, type FourAck, type FourTimeControl, type FourValidation } from './fourPlayerWire.js';
 import { FOUR_ROOM_NOT_FOUND_MESSAGE, normalizeFourRoomCode, type FourRoomClosedPayload } from './fourPlayerRoomWire.js';
@@ -25,9 +26,11 @@ import type { SeatCount } from './multiSeat/geometry.js';
 import { parseMoveText } from './multiSeat/moves.js';
 import type { ResultReason } from './multiSeat/state.js';
 
-/** The games of this family (5 and 6 players will join it). A room has exactly one, fixed when it is created. */
-export type MultiVariant = 'threePlayer';
-export const MULTI_SEATS: Readonly<Record<MultiVariant, SeatCount>> = { threePlayer: 3 };
+/** The games of this family: 3, 5 (command #97) and 6 Player Chess. A room has exactly one, fixed when it is created; the number of seats follows from it and is never sent by a client. */
+export type MultiVariant = 'threePlayer' | 'fivePlayer' | 'sixPlayer';
+export const MULTI_VARIANTS: readonly MultiVariant[] = ['threePlayer', 'fivePlayer', 'sixPlayer'];
+export const MULTI_SEATS: Readonly<Record<MultiVariant, SeatCount>> = { threePlayer: 3, fivePlayer: 5, sixPlayer: 6 };
+export const isMultiVariant = (value: unknown): value is MultiVariant => (MULTI_VARIANTS as readonly unknown[]).includes(value);
 
 export type MultiAck<T extends object = object> = FourAck<T>;
 export type MultiTimeControl = FourTimeControl;
@@ -39,7 +42,7 @@ export type MultiActor = 'human' | 'bot' | 'clock' | 'resign' | 'abandon';
 export type MultiReason = ResultReason | 'abandoned';
 
 export interface MultiSeatInfo {
-  /** 0 = Red, 1 = Blue, 2 = Yellow: clockwise, Red moves first. */
+  /** 0 = Red, 1 = Blue, 2 = Yellow, 3 = Green, 4 = Purple, 5 = Cyan (as many as the game has): clockwise, Red moves first. */
   seat: number;
   kind: 'human' | 'bot';
   /** A username, "Guest" or the bot's name. Never a user id. */
@@ -245,7 +248,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 
 /** The game must be NAMED: nothing, a 4 Player variant, a 2-player one or anything else is refused, never played as some default. */
 export function validateMultiVariant(value: unknown): FourValidation<MultiVariant> {
-  return value === 'threePlayer' ? { ok: true, value } : fail('Unknown game mode.');
+  return isMultiVariant(value) ? { ok: true, value } : fail('Unknown game mode.');
 }
 
 /** A friend room is opened with a game and one control of the app's shared list. */

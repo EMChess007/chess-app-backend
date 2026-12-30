@@ -3,7 +3,7 @@
  *
  * A room is a private meeting place for logged-in friends: the host creates it (a 6-character code, 10 minutes), up to `maxMembers - 1` friends join with the code, and the host starts - either with bots
  * in every empty seat at once, or (Bughouse only) by entering the matchmaking as a PAIR (one group of two, via the matchmaker's `joinGroup`; there is no second code path to a match).
- * `maxMembers` is 2 for Bughouse (the friends are always teammates, seats 0 + 3, and a bot never partners them) and 4 for the 4-seat games. Everything else - the code, the lifetime, the cap, the
+ * `maxMembers` is 2 for Bughouse (the friends are always teammates, seats 0 + 3, and a bot never partners them), 4 for the 4-seat games and the number of seats for 3, 5 and 6 Player Chess. Everything else - the code, the lifetime, the cap, the
  * one-room-per-user rule, the abuse limiter, every leaving case - is the same code for both, so a rule fixed once is fixed for both.
  *
  * Like the matchmakers this class knows neither sockets nor the room managers: telling a member about the room, starting a match, entering the queue and asking "is this socket busy" are INJECTED,
@@ -100,8 +100,8 @@ export const BUGHOUSE_ROOM_MESSAGES: FriendRoomMessages = {
 };
 
 export interface FriendRoomDeps<T, X, V> {
-  /** The most members a room holds, host included: 2 (Bughouse) or 4. */
-  maxMembers: number;
+  /** The most members a room holds, host included: 2 (Bughouse) or 4; a function of the room's game when the family's games differ (3, 5 and 6 Player Chess). */
+  maxMembers: number | ((extra: X) => number);
   /** What a member sees of the room now. Must not throw. */
   makeView(room: FriendRoomRecord<T, X>, youAre: 'host' | 'friend', expiresInMs: number): V;
   /** The label of a control for the room view ("5 | 2", "1 day"). */
@@ -142,7 +142,8 @@ export class FriendRooms<T, X = undefined, V = unknown> {
   readonly limiter: AttemptLimiter;
 
   constructor(protected deps: FriendRoomDeps<T, X, V>) {
-    if (!Number.isInteger(deps.maxMembers) || deps.maxMembers < 2 || deps.maxMembers > 4) throw new RangeError('a friend room holds 2 to 4 members');
+    const { maxMembers } = deps;
+    if (typeof maxMembers !== 'function' && (!Number.isInteger(maxMembers) || maxMembers < 2 || maxMembers > 4)) throw new RangeError('a friend room holds 2 to 4 members');
     this.timers = deps.timers ?? realTimers;
     this.randomInt = deps.randomInt ?? ((n) => cryptoRandomInt(n));
     this.ttlMs = deps.ttlMs ?? BUG_ROOM_TTL_MS;
@@ -180,7 +181,7 @@ export class FriendRooms<T, X = undefined, V = unknown> {
     const verdict = this.limiter.check(keys);
     if (!verdict.allowed) return bugRefusal('rateLimited', bugRoomCooldownMessage(verdict.retryAfterMs));
     const room = code === null ? null : this.find(code);
-    if (room === null || room.friends.length + 1 >= this.deps.maxMembers || room.phase !== 'open') {
+    if (room === null || room.friends.length + 1 >= this.maxMembersOf(room) || room.phase !== 'open') {
       this.limiter.recordFailure(keys);
       return bugRefusal('invalidRequest', this.messages.notFound);
     }
@@ -324,6 +325,11 @@ export class FriendRooms<T, X = undefined, V = unknown> {
   }
 
   // --- internals ---------------------------------------------------------------------------------------------------------------
+
+  private maxMembersOf({ extra }: FriendRoomRecord<T, X>): number {
+    const { maxMembers } = this.deps;
+    return typeof maxMembers === 'function' ? maxMembers(extra) : maxMembers;
+  }
 
   private expired(room: FriendRoomRecord<T, X>): boolean {
     return this.timers.now() - room.createdAt >= this.ttlMs;

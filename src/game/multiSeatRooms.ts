@@ -1,5 +1,5 @@
 /**
- * Multi-seat chess ONLINE (3 Player Chess) - the server's room manager (command #92; the app's MULTISEAT_SPEC.md section 16). It owns every live game of the family, is the SINGLE authority on the
+ * Multi-seat chess ONLINE (3, 5 and 6 Player Chess: a room's variant says how many seats it has) - the server's room manager (commands #92, #97; the app's MULTISEAT_SPEC.md sections 16, 20). It owns every live game of the family, is the SINGLE authority on the
  * position and the clocks, and speaks the `multi_*` protocol of `multiSeatWire.ts` (GENERATED from the app).
  *
  * THE 4 PLAYER PATTERN, ON ANOTHER ENGINE. The structure is that of fourPlayerRooms.ts (read its header first): one funnel (`commit`, the only place that changes `state`, `clocksMs` and `seq`), time
@@ -85,7 +85,7 @@ export interface MultiRoomManagerOptions {
 
 export interface CreateMultiRoomParams {
   variant: MultiVariant;
-  /** Seat 0, 1, 2 in this order (the lobby and the friend room have shuffled them). */
+  /** Seat 0, 1, 2 ... in this order (the lobby and the friend room have shuffled them). */
   seats: readonly FourSeatSetup[];
   timeControl: MultiTimeControl;
   timeControlLabel?: string;

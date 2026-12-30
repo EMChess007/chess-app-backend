@@ -1,11 +1,12 @@
 /**
- * Multi-seat chess ONLINE (3 Player Chess) - the Socket.IO surface of the `multi_*` protocol (command #92; the app's MULTISEAT_SPEC.md section 16).
+ * Multi-seat chess ONLINE (3, 5 and 6 Player Chess) - the Socket.IO surface of the `multi_*` protocol (commands #92, #97; the app's MULTISEAT_SPEC.md sections 16 and 20).
  *
  * `registerMultiSeatHandlers(io)` is the ONLY thing index.ts calls. It adds its OWN `connection` listener and shares no event, room or queue with any other family. It follows fourPlayerHandlers.ts
  * and uses its boundary with the network as it is (`listen`: any payload, any ack, nothing escapes; the seat is the SOCKET's; the JWT names the user, else a guest). The rules live in the classes:
- * MultiSeatRoomManager, SeatMatchmaker (3 seats, humans only) and FriendRooms (a code, up to 3 friends, bots in the empty seats when the host starts - as the 4-seat friend rooms do).
+ * MultiSeatRoomManager, SeatMatchmaker (humans only) and FriendRooms (a code, a friend for every other seat, bots in the empty seats when the host starts - as the 4-seat friend rooms do).
+ * There is ONE of each for the three games: a lobby and a room know their variant, and the variant says how many seats there are (MULTI_SEATS).
  *
- * EXCLUSIVE with every other variant: the validators accept `threePlayer` and nothing else, and no other family accepts `threePlayer`. One account has one seat and one socket waits in one queue
+ * EXCLUSIVE with every other variant: the validators accept `threePlayer`, `fivePlayer` and `sixPlayer` and nothing else, and no other family accepts them. One account has one seat and one socket waits in one queue
  * across ALL families (accountSeats.ts).
  */
 import { randomInt as cryptoRandomInt } from 'node:crypto';
@@ -30,9 +31,6 @@ import {
   type MultiTimeControl,
   type MultiVariant,
 } from './multiSeatWire.js';
-
-/** The seats of the only game there is. A game with 5 or 6 seats gets a lobby and a friend-room manager of its own size. */
-const SEATS = MULTI_SEATS.threePlayer;
 
 type MultiFriendRooms = FriendRooms<MultiTimeControl, MultiVariant, MultiFriendRoomView>;
 
@@ -73,16 +71,16 @@ export function registerMultiSeatHandlers(
   };
 
   const matchmaker = new SeatMatchmaker<MultiVariant>(
-    { seats: SEATS, minHumansToFill: null, validateVariant: validateMultiVariant },
+    { seats: (variant) => MULTI_SEATS[variant], minHumansToFill: null, validateVariant: validateMultiVariant },
     {
       randomInt,
       startGame: (seats, timeControl, label, variant) => startGame(seats, timeControl, label, variant, 'queue'),
-      notify: (socketId, { queued }) => send(socketId, 'multi_queue_update', { queued, needed: SEATS }),
+      notify: (socketId, { queued }, variant) => send(socketId, 'multi_queue_update', { queued, needed: MULTI_SEATS[variant] }),
     }
   );
 
   const friendRooms: MultiFriendRooms = new FriendRooms<MultiTimeControl, MultiVariant, MultiFriendRoomView>({
-    maxMembers: SEATS,
+    maxMembers: (variant) => MULTI_SEATS[variant],
     messages: FOUR_ROOM_MESSAGES,
     ...deps.friendRoomOptions,
     labelOf: fourControlLabel,
@@ -94,7 +92,7 @@ export function registerMultiSeatHandlers(
       youAre,
       hostName: room.host.name,
       members: [room.host.name, ...room.friends.map((f) => f.name)],
-      maxMembers: SEATS,
+      maxMembers: MULTI_SEATS[room.extra],
       phase: 'open',
       expiresInMs,
     }),
@@ -102,7 +100,7 @@ export function registerMultiSeatHandlers(
     notifyClosed: (socketId, reason) => send(socketId, 'multi_room_closed', { reason }),
     startWithBots: (members, timeControl, label, variant) => {
       const humans: FourSeatSetup[] = members.map((m) => ({ kind: 'human', socketId: m.socketId, name: m.name, userId: m.userId }));
-      const bots: FourSeatSetup[] = Array.from({ length: SEATS - humans.length }, () => ({ kind: 'bot', socketId: null, name: FOUR_BOT_NAME, elo: FOUR_BOT_ELO }));
+      const bots: FourSeatSetup[] = Array.from({ length: MULTI_SEATS[variant] - humans.length }, () => ({ kind: 'bot', socketId: null, name: FOUR_BOT_NAME, elo: FOUR_BOT_ELO }));
       startGame(shuffled([...humans, ...bots], randomInt), timeControl, label, variant, 'friends');
     },
     isBusy: (socketId) => rooms.isSeated(socketId) || matchmaker.isQueued(socketId),
@@ -139,7 +137,7 @@ export function registerMultiSeatHandlers(
       return busy ? refuse(busy.error) : null;
     };
 
-    // --- the queue: three humans of one time control start at once ---
+    // --- the queue: as many humans as the game has seats, of one game and time control, start at once ---
     listen(socket, 'multi_join_queue', async (payload, reply) => {
       const parsed = validateMultiJoinQueue(payload);
       if (!parsed.ok) return reply(parsed);

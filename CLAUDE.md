@@ -31,6 +31,7 @@ Prisma + PostgreSQL. Production = Render (server) + Neon (DB) + Sentry; sessions
   never start a workflow by hand (nightly fuzz included) unless the user asks; no schedules except the weekly security-audit (`npm run test:ciEconomy`).
 - LICENCES (K13): the backend is "All rights reserved" and takes NO GPL code: permissive licences only (`npm run check:licenses`, CI). After a dependency
   change run `npm run notices` (THIRD_PARTY_NOTICES.md; `npm run test:licenses` checks it).
+- ZERO VULNERABILITIES (K15): `npm audit` must report 0 at ANY severity (low included) on every PR and on master/main; a new advisory is fixed first, before other work, with the smallest change (npm audit fix / an override to a patched version, never --force), plus check:licenses + notices.
 - One branch per task, PR to `main`, never merge, never force-push, never skip the pre-push hook on a final commit.
 - The user merges only when CI is green (backend `test`, `security-audit`, plus the app's checks for a paired change).
 - Tests never touch :3000 / :8081 / :8082 or a deployed backend; they delete the accounts they register.

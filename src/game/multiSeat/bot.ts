@@ -299,7 +299,8 @@ const scoreNow = (ctx: Context): number => materialScore(ctx.b, ctx.me) + ctx.bo
 const drawScore = (ctx: Context): number => equalShare(ctx.b, ctx.me) + ctx.bonus;
 const winScore = (ply: number): number => MATE - ply;
 
-const keyOf = (move: Move): number => move.from * 1024 + move.to * 8 + move.promotion;
+/** One number per move, for the killers: 6 seats have 192 cells, so `to` and `promotion` need 11 bits (exported for multiSeatBotFiveSix.test.ts). */
+export const moveKey = (move: Move): number => move.from * 2048 + move.to * 8 + move.promotion;
 
 /** Is the captured piece worth something: a grey one is only an obstacle. */
 const capturesActive = (b: Board, move: Move): boolean => move.captured !== EMPTY && (b.mask & (1 << seatOf(move.captured))) !== 0;
@@ -333,7 +334,7 @@ function orderMoves(ctx: Context, moves: Move[], ply: number): Move[] {
       return 10_000 + PIECE_VALUES[typeOf(move.captured)] * 10 - typeOf(mover) + PIECE_VALUES[move.promotion];
     }
     if (move.promotion) return 9000 + PIECE_VALUES[move.promotion];
-    if (killers !== undefined && (killers[0] === keyOf(move) || killers[1] === keyOf(move))) return 8000;
+    if (killers !== undefined && (killers[0] === moveKey(move) || killers[1] === moveKey(move))) return 8000;
     return 0;
   });
 }
@@ -341,7 +342,7 @@ function orderMoves(ctx: Context, moves: Move[], ply: number): Move[] {
 function rememberKiller(ctx: Context, move: Move, ply: number): void {
   if (move.captured !== EMPTY || move.promotion) return;
   const killers = (ctx.killers[ply] ??= [-1, -1]);
-  const key = keyOf(move);
+  const key = moveKey(move);
   if (killers[0] !== key) {
     killers[1] = killers[0];
     killers[0] = key;

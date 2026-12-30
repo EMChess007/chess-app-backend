@@ -11,6 +11,7 @@
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import { eventsOf, mulberry32, startFakeTimers, stubIo } from './fourplayer-test-kit.mjs';
+import { onlyBotsLeft } from './multiseat-only-bots.mjs';
 import { findMove as appFindMove, playMove as appPlayMove, removeSeat as appRemoveSeat, startGame as appStartGame } from '../../src/logic/multiSeat/game.ts';
 import { parsePosition as appParsePosition, serializePosition as appSerializePosition } from '../../src/logic/multiSeat/state.ts';
 import * as E from '../src/game/multiSeat/index.ts';
@@ -239,9 +240,11 @@ for (const game of GAMES) {
         tick(200);
         g.play(E.moveText(legal[Math.floor(rng() * legal.length)]));
       } else if (g.room.seq >= 90 && humans.some((seat) => E.isActive(g.room.state, seat))) g.resign(humans.find((seat) => E.isActive(g.room.state, seat)));
-      else if (g.room.seq > 130) break;
       else tick(450);
     }
+    // (humans resign from seq 90 on; until then a mate may end it earlier, in every case with nobody but bots left)
+    const botSeats = all.filter((seat) => !humans.includes(seat));
+    same([g.over()[0].reason, g.over()[0].winners, g.mgr.rooms.has(g.id)], ['onlyBots', botSeats.filter((seat) => E.isActive(g.room.state, seat)), false], 'both humans are out: the game is over at that step');
     let replay = App.startGame(seats);
     const byBots = new Set();
     for (const s of g.states()) {
@@ -251,7 +254,7 @@ for (const game of GAMES) {
       assert.equal(s.position, App.serializePosition(replay), `seq ${s.seq}`);
     }
     same([...byBots].sort(), all.filter((seat) => !humans.includes(seat)), `${seats - 2} bots answer by themselves; every published position is the app engine's`);
-    check(g.states().length === g.room.seq && g.room.seq > 90, '...with no seq missing, also after both humans have resigned');
+    check(g.states().length === g.room.seq && g.room.seq > 90, '...with no seq missing, up to the resignation that ended it');
 
     const asked = [];
     const strong = newGame(game, { bots: [0], elo: 3000, chooseBotMove: (state, elo) => (asked.push(elo), E.legalMoves(state)[0]) });
@@ -261,6 +264,8 @@ for (const game of GAMES) {
     clean();
   }
 }
+
+for (const game of GAMES) onlyBotsLeft({ seats: game.seats, start: (options) => newGame(game, options), check, same, tick, clean, liveTimeouts, eventsOf, legalMoves: E.legalMoves, moveText: E.moveText });
 
 console.log('\n=== One lobby for the three games ===');
 {

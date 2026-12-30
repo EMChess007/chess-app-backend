@@ -38,7 +38,10 @@ export type MultiTimeControl = FourTimeControl;
 /** Who caused a `multi_state`: `clock` = a flag fell, `resign` = the player resigned, `abandon` = the player stayed away longer than the grace. */
 export type MultiActor = 'human' | 'bot' | 'clock' | 'resign' | 'abandon';
 
-/** Why a game ended: the engine's reasons, plus `abandoned` = every human left (no result: no winners, no places). */
+/**
+ * Why a game ended: the engine's reasons (`onlyBots` = no human seat is active any more, the active bots share first place), plus `abandoned` = nobody was connected for the whole grace (no result: no
+ * winners, no places).
+ */
 export type MultiReason = ResultReason | 'abandoned';
 
 export interface MultiSeatInfo {

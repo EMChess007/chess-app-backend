@@ -16,6 +16,9 @@
  *     still away gets a new grace;
  *   - a player who is out may still rejoin, to watch.
  *
+ * ONLY BOTS LEFT (command #97c, USER DECISION; MULTISEAT_SPEC.md section 10, Q9): the step that takes the last human seat out - resigned, out of time, away too long or mated - also ends the game, in
+ * `commit`: result `onlyBots`, the active bots share first place. The bots used to play on, about two moves a second, for as long as somebody watched.
+ *
  * RESIGN IS IDEMPOTENT: a client whose ack was lost sends it again after its reconnect. A seat that is out already is answered `ok` and nothing is published (the same for the sockets
  * of a game that this very resignation ended).
  *
@@ -41,6 +44,7 @@ import type { FourSeatSetup } from './fourPlayerRooms.js';
 import { normalizeFourChatText, validateFourId, validateFourTimeControl } from './fourPlayerWire.js';
 import {
   chooseMultiSeatBotMove,
+  endWithOnlyBots,
   findMove,
   isActive,
   legalMoves,
@@ -228,7 +232,9 @@ export class MultiSeatRoomManager {
 
   /** THE ONLY MUTATOR of `state`, `clocksMs`, `turnStartedAt` and `seq` after creation: installs the step, publishes one `multi_state`, then ends the game or arms the timers of the next turn. */
   private commit(room: Room, step: CommitStep): void {
-    room.state = step.state;
+    // The bots do not play on by themselves (see the header). An engine result comes first: one bot left has won.
+    const ending = room.seats.some((s, seat) => s.kind === 'human' && isActive(step.state, seat)) ? null : endWithOnlyBots(step.state);
+    room.state = ending?.state ?? step.state;
     room.clocksMs = step.clocksMs;
     room.turnStartedAt = Date.now();
     room.seq++;
@@ -238,7 +244,7 @@ export class MultiSeatRoomManager {
       seq: room.seq,
       actor: step.actor,
       move: step.move,
-      events: step.events,
+      events: ending ? [...step.events, ...ending.events] : step.events,
       position: serializePosition(room.state),
       clocksMs: room.clocksMs.slice(), // as they stand at the start of the new turn
     };

@@ -170,8 +170,11 @@ for (const [variant, seats] of [['fivePlayer', 5], ['sixPlayer', 6]]) {
       assert.equal(said.position, E.serializePosition(state));
     }
     same(host.inbox.filter((m) => m.event === 'multi_state' && m.payload.actor === 'bot').length, seats - 2, 'a whole round: every bot has played one legal move by itself');
-    for (const s of [host, friend]) await ask(s, 'multi_resign', { roomId: a.roomId });
-    multi.rooms.finish(multi.rooms.rooms.get(a.roomId), { roomId: a.roomId, reason: 'abandoned', winners: [], places: [], position: '' }); // the bots would play on
+    await ask(host, 'multi_resign', { roomId: a.roomId });
+    check(multi.rooms.rooms.has(a.roomId), 'one of the two humans resigns: the game goes on');
+    await ask(friend, 'multi_resign', { roomId: a.roomId });
+    const over = await got(host, 'multi_game_over');
+    same([over.reason, over.winners, multi.rooms.rooms.has(a.roomId)], ['onlyBots', bots.map((s) => s.seat), false], 'the other one resigns too: only bots are left, the game is over at once and they share first place');
     await close(host, ...friends, tooMany);
   }
 }

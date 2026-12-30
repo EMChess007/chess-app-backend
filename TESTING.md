@@ -1328,7 +1328,10 @@ Only failures count: **a successful join records nothing and resets nothing** (o
 
 ## 46. Command #92 - the 3 Player Chess server (branch `paired/three-player-chess`; the app's TESTING.md section 63, MULTISEAT_SPEC.md section 16)
 - **`npm run sync:multiseat`** (`-- --check` in CI) copies the engine, the bot and the wire contract; the list is the app's `src/logic/multiSeat/MIRRORED_TO_BACKEND.json`. A mirrored file may import only mirrored files (the 4 Player list counts too).
-- **`npm run test:multiseat`** (105 checks, fake timers, no server): the generator on broken copies, seeded whole games in lockstep with the app's engine, rooms (commit, seat, clocks, flag, resign twice, grace, nobody connected, Daily, rejoin, spectators, chat, retention), bots, the lobby of three.
+- **Only bots left (command #97c, USER DECISION 2026-12-31, MULTISEAT_SPEC.md Q9)**: `MultiSeatRoomManager.commit` ends the game in the same step that puts the last active human out (`endWithOnlyBots`, reason `onlyBots`: the active bots
+  share first place). `scripts/multiseat-only-bots.mjs` has the scenarios once for 3, 5 and 6 seats (resignations one by one, mate, flag, abandonment, one bot = it has won); `test:multiseat` and `test:multiseatFiveSix` call it. A test that
+  wants bots to go on playing must keep a human in the game.
+- **`npm run test:multiseat`** (119 checks, fake timers, no server): the generator on broken copies, seeded whole games in lockstep with the app's engine, rooms (commit, seat, clocks, flag, resign twice, grace, nobody connected, Daily, rejoin, spectators, chat, retention), bots, the lobby of three.
 - **`npm run test:multiseatHandlers`** (50 checks): real sockets on a server of its own on a free port with every family registered: the queue, a friend room with a bot, a foreign seat, rejoin, a spectator, one account one seat across families.
 - **`SeatMatchmaker`** (`fourPlayerMatchmaking.ts`) is now the lobby for any number of seats and `FourPlayerMatchmaker` its 4-seat case: after a change there run `test:fourplayerMatchmaking` too.
 - `chooseMultiSeatBotMove` on the server is capped at 1500 (`multiSeatConfig.ts`): the longest decision measured was 59 ms there and 298 ms at 2400, on the one thread every room shares.

@@ -116,6 +116,10 @@ for (const [variant, seats] of [['fivePlayer', 5], ['sixPlayer', 6]]) {
       state = E.playMove(state, move).state;
       const seen = await Promise.all([...players, watcher].map((s) => got(s, 'multi_state', (m) => m.seq === ply)));
       for (const s of seen) assert.deepEqual([s, s.position], [seen[0], E.serializePosition(state)]);
+      if (ply > 1) continue;
+      // command #97d (see test-multiseat-handlers.mjs): the next player missed the first move, reads the room on the same connection and plays on
+      const read = await ask(bySeat[1].socket, 'multi_rejoin', { roomId, playerToken: bySeat[1].token });
+      same([read.ok, read.state.seat, read.state.seq, read.state.position], [true, 1, 1, E.serializePosition(state)], 'a seated player reads the room on the same connection and finds the first move');
     }
     check(true, `two rounds: ${seats} players and the spectator hold the identical snapshot at every seq`);
 

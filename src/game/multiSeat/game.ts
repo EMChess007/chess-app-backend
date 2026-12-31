@@ -153,6 +153,12 @@ export function removeSeat(state: MultiSeatState, seat: number, reason: 'resigna
   return { state: settle(seat === state.turn ? { ...left, turn: nextActiveSeat(left, seat) } : left, events), events };
 }
 
+/** Nobody but bots is left (MULTISEAT_SPEC.md section 10, Q9): the game ends as it stands, the seats still active share first place. Nothing happens after the game. */
+export function endWithOnlyBots(state: MultiSeatState): Applied {
+  const events: MultiSeatEvent[] = [];
+  return { state: state.result ? state : finish(state, 'onlyBots', events), events };
+}
+
 /** The number of move sequences of this length (passes are not moves; a finished game has none). For tests and for comparing two copies of the engine. */
 export function perft(state: MultiSeatState, depth: number): number {
   if (depth === 0) return 1;

@@ -47,8 +47,8 @@ Prisma + PostgreSQL. Production = Render (server) + Neon (DB) + Sentry; sessions
   - 4-seat engine (4 Player / Giveaway / Chaturaji): `fourPlayer/` (GENERATED), `fourPlayer{Rooms,Handlers,Matchmaking,RoomWire,Wire,Config}.ts`,
     friend rooms `friendRooms.ts`. Spec: app repo FOUR_PLAYER_*_SPEC.md, CHATURAJI_SPEC.md.
   - Crazy Bughouse: `bughouse/` (GENERATED), `bughouse{Rooms,Handlers,Matchmaking,FriendRooms,Config,RoomLimiter}.ts`. Spec: app repo BUGHOUSE_SPEC.md.
-  - 3 Player Chess (`multi_*` events): `multiSeat/` + `multiSeatWire.ts` (GENERATED), `multiSeat{Rooms,Handlers,Config}.ts`; the lobby is `SeatMatchmaker` in `fourPlayerMatchmaking.ts`, friend rooms `friendRooms.ts`.
-    `npm run test:multiseat` / `test:multiseatHandlers`. Spec: app repo MULTISEAT_SPEC.md section 16.
+  - 3, 5 and 6 Player Chess (`multi_*` events; one room class, the variant gives the seats): `multiSeat/` + `multiSeatWire.ts` (GENERATED), `multiSeat{Rooms,Handlers,Config}.ts`; the lobby is `SeatMatchmaker` in `fourPlayerMatchmaking.ts`, friend rooms `friendRooms.ts`.
+    `npm run test:multiseat` / `test:multiseatHandlers` / `test:multiseatFiveSix` / `test:multiseatFiveSixHandlers`. Spec: app repo MULTISEAT_SPEC.md sections 16, 20.
 - Time controls: the shared list lives in the app (`src/logic/timeControls.ts`); the server validates ids (`isUnlimitedTimeControl` in `rooms.ts`).
 - `prisma/` schema + migrations; `scripts/` = test scripts (`test-*.mjs`), sync scripts, `e2e-browser/` (own private stack on its own ports),
   nightly fuzz. CI: `.github/workflows/ci.yml`, `nightly.yml`, `security-audit.yml`.

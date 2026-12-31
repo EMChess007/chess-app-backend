@@ -348,6 +348,14 @@ jobs:
         working-directory: chess-app/backend
         run: npm run test:multiseatHandlers
 
+      - name: Run 5 and 6 Player Chess server tests (the same rooms and lobby with five and six seats - turns, skips, mate, flags, grace, draws, rejoin, bots; fake timers, no server needed)
+        working-directory: chess-app/backend
+        run: npm run test:multiseatFiveSix
+
+      - name: Run 5 and 6 Player Chess over real sockets (its own server on a free port - queues of five and six, friend rooms with bots, rejoin, resign twice, three games that never mix)
+        working-directory: chess-app/backend
+        run: npm run test:multiseatFiveSixHandlers
+
       # The first test that holds FOUR real connections to one room (everything above runs the 4 Player server logic in-process on stub sockets): it
       # reuses the dev server started earlier - which is why that step sets FOUR_GRACE_MS - and proves all four players and a spectator hold the
       # byte-identical snapshot at every seq, plus the disconnect/takeover/retake, resign, chat, spectate and listing flows.

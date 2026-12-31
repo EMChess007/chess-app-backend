@@ -40,8 +40,11 @@ export interface Elimination {
   readonly reason: EliminationReason;
 }
 
-/** `lastStanding` is the only win; every other reason is a draw between the seats still active. */
-export type ResultReason = 'lastStanding' | 'repetition' | 'fiftyRounds' | 'kingsOnly' | 'stalemate' | 'allStalemated';
+/**
+ * `lastStanding` is the only win; every other reason is a draw between the seats still active. `onlyBots` (online, command #97c) is not a rule of the board: the engine does not know who plays a
+ * seat, so the server says it (game.ts `endWithOnlyBots`).
+ */
+export type ResultReason = 'lastStanding' | 'repetition' | 'fiftyRounds' | 'kingsOnly' | 'stalemate' | 'allStalemated' | 'onlyBots';
 
 export interface MultiSeatResult {
   readonly reason: ResultReason;

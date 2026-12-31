@@ -70,6 +70,8 @@
     "sync:multiseat": "node scripts/sync-multiseat.mjs",
     "test:multiseat": "tsx scripts/test-multiseat.mjs",
     "test:multiseatHandlers": "tsx scripts/test-multiseat-handlers.mjs",
+    "test:multiseatFiveSix": "tsx scripts/test-multiseat-five-six.mjs",
+    "test:multiseatFiveSixHandlers": "tsx scripts/test-multiseat-five-six-handlers.mjs",
     "test:fourplayerSync": "node scripts/test-fourplayer-sync.mjs",
     "test:fourplayer": "tsx scripts/test-fourplayer.mjs",
     "test:fourplayerRooms": "tsx scripts/test-fourplayer-rooms.mjs",

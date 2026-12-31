@@ -14,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { mock } from 'node:test';
 import { eventsOf, mulberry32, startFakeTimers, stubIo } from './fourplayer-test-kit.mjs';
+import { onlyBotsLeft } from './multiseat-only-bots.mjs';
 import * as sync from './sync-multiseat.mjs';
 import * as fourSync from './sync-fourplayer.mjs';
 import { findMove as appFindMove, playMove as appPlayMove, removeSeat as appRemoveSeat, startGame as appStartGame } from '../../src/logic/multiSeat/game.ts';
@@ -414,7 +415,8 @@ console.log('\n=== 11. A bot in a seat (friend rooms) ===');
   same([g.last().move.seat, g.room.state.turn], [2, 0], '...and so does the next one');
 
   // A whole game against two bots, every published position compared with the APP's engine replaying the moves
-  const rng = mulberry32(11);
+  // (the game ends when the one human is out, command #97c: with this seed the human's random moves last for 120 steps, until a mate)
+  const rng = mulberry32(13);
   let guard = 0;
   while (g.mgr.rooms.has(g.id) && guard++ < 400) {
     if (g.room.state.turn === 0) {
@@ -454,6 +456,8 @@ console.log('\n=== 11. A bot in a seat (friend rooms) ===');
   check(errors.length === 3, 'a bot that answers nothing, throws or cheats: the first legal move is played and the fault is logged');
   clean();
 }
+
+onlyBotsLeft({ seats: 3, start: newGame, check, same, tick, clean, liveTimeouts, eventsOf, legalMoves: E.legalMoves, moveText: E.moveText });
 
 console.log('\n=== 12. The lobby of three ===');
 {

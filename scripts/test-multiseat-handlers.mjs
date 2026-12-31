@@ -148,6 +148,11 @@ console.log('\n=== 2. A game over real sockets ===');
     state = E.playMove(state, move).state;
     const seen = await Promise.all([...players, watcher].map((s) => got(s, 'multi_state', (m) => m.seq === ply)));
     for (const s of seen) assert.deepEqual([s, s.position], [seen[0], E.serializePosition(state)]);
+    if (ply > 1) continue;
+    // command #97d: an app whose game screen was still opening missed Red's first move, and it is its own turn: it reads the room on the SAME connection, keeps the seat and plays on (ply 2 is its move)
+    const read = await ask(bySeat[1].socket, 'multi_rejoin', { roomId, playerToken: bySeat[1].token });
+    same([read.ok, read.state.seat, read.state.seq, read.state.log, read.state.position], [true, 1, 1, [{ seat: 0, text: E.moveText(move) }], E.serializePosition(state)], 'a seated player reads the room and finds the first move');
+    check(read.state.seats[1].connected && count(bySeat[1].socket, 'multi_seat_taken_over') === 0, '...on the same connection, which keeps the seat');
   }
   check(true, '12 moves: the three players and the spectator hold the identical snapshot at every seq');
 
